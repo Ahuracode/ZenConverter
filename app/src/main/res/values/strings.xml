@@ -811,4 +811,16 @@
     <string name="params_error_format">Check the muxer name after -f or the output file extension.</string>
     <string name="params_error_execution">FFmpeg command failed</string>
     <string name="params_error_no_output">FFmpeg produced no output file. Check the output format and mapped streams.</string>
+    <!-- On-device Persian OCR (Bina 0.4 Microscopy) -->
+    <string name="category_persian_ocr">Persian OCR</string>
+    <string name="target_ocr_txt">Text (TXT)</string>
+    <string name="target_ocr_docx">Word (DOCX)</string>
+    <string name="target_ocr_pdf">Text PDF</string>
+    <string name="target_ocr_json">JSON (lines and boxes)</string>
+    <string name="option_persian_ocr_hint">Persian OCR</string>
+    <string name="ocr_target_summary">Reads Persian text on this device. PDFs are rendered page by page at 200 dpi and every page is read. Nothing is uploaded.</string>
+    <string name="ocr_model_attribution">Model: Bina 0.4 Microscopy by Reza2kn · CC BY-NC 4.0 (non-commercial use only)</string>
+    <string name="message_ocr_failed">Persian OCR failed</string>
+    <string name="message_ocr_out_of_memory">Not enough memory to run OCR on this page</string>
+    <string name="message_ocr_emulator_unsupported">Persian OCR needs a physical arm64 device and is not available on emulators</string>
 </resources>

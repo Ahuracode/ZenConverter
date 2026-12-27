@@ -14,3 +14,6 @@
 
 # JNI symbol names and callbacks for libzen_ncnn.so
 -keep class org.zenconverter.app.model.NcnnNative** { *; }
+
+# ONNX Runtime's JNI layer looks up its Java classes and fields by name.
+-keep class ai.onnxruntime.** { *; }

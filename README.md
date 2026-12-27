@@ -80,7 +80,8 @@ work within the stated compatibility limits.
 | [Preserve metadata when possible](docs/testing-metadata-preservation.md) | Stable | One switch below the conversion queue heading applies to the batch. It starts off and remembers your choice. Enable it to keep capture dates, readable location and camera tags, other compatible fields and file modification times where supported. Turning it off keeps normal conversion behavior, including existing audio tags. |
 | Image super-resolution | Stable | Bilinear 2× / 3× / 4×, or Real-ESRGAN 4× AI models (general, high quality, anime) on the GPU through NCNN + Vulkan. Models download on demand and are SHA-256 checked; large images are processed in tiles. |
 | Metadata safety | Stable | A separate privacy tool in Settings. Shows location, capture time, and device info in photos (including HEIC) and videos. JPG / JPEG / JFIF metadata can be removed in place without re-encoding and restored later from a local backup. |
-| PDF tools | Stable | Images ↔ PDF, merge, compress (High Quality / Balanced / Small File), export selectable text to TXT / MD, and add or remove a password. No OCR and no password cracking. |
+| PDF tools | Stable | Images ↔ PDF, merge, compress (High Quality / Balanced / Small File), export selectable text to TXT / MD, and add or remove a password. Scanned pages can go through Persian OCR (below). No password cracking. |
+| [Persian OCR](docs/decisions/0033-persian-ocr-bina.md) | Beta | Images and PDFs to TXT, DOCX (right-to-left), text PDF (Vazirmatn) or JSON (lines with boxes and confidence), fully on the device. PDFs are rendered page by page with the existing PDF-to-image path at 200 dpi and each page is read. Runs the bundled [Bina 0.4 Microscopy](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy) models (~15 MB) on ONNX Runtime CPU; arm64 devices only, not emulators. The model is **CC BY-NC 4.0 (non-commercial)**. |
 | Office conversion | Beta | DOCX / PPTX / XLSX to PDF, TXT, or MD on the device. Chinese uses system fonts, with optional Noto CJK download. Layout can differ from Office; files are capped at 64 MiB. |
 | Font conversion | Stable | Convert between TTF, OTF, WOFF, and WOFF2. The output gets .ttf or .otf to match the font. |
 | Subtitle & lyrics conversion | Stable | Convert between SRT, VTT, LRC, and ASS. LRC handles multiple timestamps, `[offset:]`, and GBK/GB18030 Chinese files. |
@@ -109,6 +110,7 @@ the input, output, and selected mode:
 - `Office`: Local first-pass Office rendering path for DOCX, PPTX, and XLSX.
 - `Font / WOFF2`: Native `google/woff2` engine for WOFF2 compression and decompression.
 - `AI Super-Resolution`: Tencent NCNN with Vulkan GPU acceleration for local Real-ESRGAN neural network inference.
+- `Persian OCR`: ONNX Runtime (CPU) running Bina 0.4 Microscopy (two line detectors + CTC line reader) through a pure-Kotlin port of its reference pipeline.
 - `AI Frame Interpolation`: Tencent NCNN with Vulkan GPU compute acceleration for RIFE 2× video frame interpolation.
 - `SafeCache`: fallback for file providers that cannot provide usable descriptors.
 
@@ -130,6 +132,13 @@ Third-party libraries, native binaries, and bundled fonts keep their own
 licenses. Details are tracked in
 [docs/license-and-attribution.md](docs/license-and-attribution.md) and
 [third_party/THANKS.md](third_party/THANKS.md).
+
+The Persian OCR models (`app/src/main/assets/ocr/bina/`) and the Kotlin port of
+their pipeline come from [Bina 0.4 Microscopy](https://huggingface.co/Reza2kn/Bina-0.4-Microscopy)
+by **Reza2kn**, licensed **CC BY-NC 4.0**: attribution required and
+**non-commercial use only**. See
+[third_party/licenses/bina-0.4-microscopy/NOTICE.md](third_party/licenses/bina-0.4-microscopy/NOTICE.md).
+The OCR text-PDF font is [Vazirmatn](https://github.com/rastikerdar/vazirmatn) (SIL OFL 1.1).
 
 ## Acknowledgements
 

@@ -30,6 +30,8 @@ concurrency:
 jobs:
   signed-apk:
     name: Build and publish signed APK
+    # Needs the upstream signing secrets; forks build unsigned debug APKs in android-debug.yml.
+    if: github.repository == 'Jasonzhu1207/ZenConverter'
     runs-on: ubuntu-latest
 
     env:

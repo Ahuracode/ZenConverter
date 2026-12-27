@@ -178,6 +178,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-autolink:0.21.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.21.0")
     implementation("org.commonmark:commonmark-ext-yaml-front-matter:0.21.0")
+    // On-device Persian OCR (Bina 0.4 Microscopy) runs on ONNX Runtime's CPU provider.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     implementation(files(pdfBoxAndroidLocalAar))
     implementation(
         files(

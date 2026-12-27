@@ -1,0 +1,131 @@
+name: Android Debug APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debug-apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Check translations
+        run: python3 scripts/check_translations.py
+
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Report APK size
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+          ls -l "$apk"
+          echo "APK: $apk ($(du -h "$apk" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+          unzip -l "$apk" | grep -E 'assets/ocr/|libonnxruntime|Vazirmatn' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZenConverter-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  ocr-parity:
+    name: Persian OCR parity (Python reference vs Kotlin port)
+    runs-on: ubuntu-latest
+    env:
+      BINA_REV: 78886cef0ba985b47f9807a0a059f60be94087bc
+      KOTLIN_VERSION: 2.2.20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install reference dependencies and Kotlin compiler
+        run: |
+          set -euo pipefail
+          pip install onnxruntime==1.32.0 numpy opencv-python-headless pillow pypdfium2 rapidfuzz
+          curl -sSL -o /tmp/kotlinc.zip "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip"
+          unzip -q /tmp/kotlinc.zip -d /tmp
+          echo "/tmp/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare reference pipeline and test images
+        run: |
+          set -euo pipefail
+          ref=/tmp/bina; mkdir -p $ref/examples /tmp/imgs
+          cp app/src/main/assets/ocr/bina/* $ref/
+          for f in microscopy.py bina_rtl.py examples/demo.png; do
+            curl -sSL -o "$ref/$f" "https://huggingface.co/Reza2kn/Bina-0.4-Microscopy/resolve/${BINA_REV}/$f"
+          done
+          cp $ref/examples/demo.png /tmp/imgs/demo.png
+          python3 - <<'PY'
+          import pypdfium2 as pdfium
+          doc = pdfium.PdfDocument("tools/bina-ocr-parity/samples/sample_fa.pdf")
+          for i in range(len(doc)):
+              doc[i].render(scale=200 / 72).to_pil().convert("RGB").save(f"/tmp/imgs/sample_fa-p{i + 1:03d}.png")
+          PY
+          ls -l /tmp/imgs
+
+      - name: Run Python reference (reader.int8.onnx)
+        run: |
+          python3 /tmp/bina/microscopy.py /tmp/imgs/*.png --reader reader.int8.onnx --out /tmp/py-out
+
+      - name: Run Kotlin port (JVM harness)
+        run: |
+          tools/bina-ocr-parity/run.sh /tmp/bina /tmp/kt-out /tmp/imgs/*.png
+
+      - name: Compare OCR output
+        run: |
+          python3 tools/bina-ocr-parity/compare.py /tmp/py-out /tmp/kt-out demo sample_fa-p001 sample_fa-p002 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Resize parity (cv2.resize vs BinaImageOps)
+        run: |
+          python3 tools/bina-ocr-parity/resize_cases.py /tmp/rz /tmp/imgs/sample_fa-p001.png
+          PARITY_MAIN=ResizeParityKt tools/bina-ocr-parity/run.sh /tmp/rz | tail -n 25 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload OCR outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocr-parity-outputs
+          path: |
+            /tmp/py-out
+            /tmp/kt-out

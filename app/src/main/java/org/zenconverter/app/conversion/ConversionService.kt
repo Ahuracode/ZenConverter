@@ -110,6 +110,10 @@ import org.zenconverter.app.model.RifeInterpolator
 import org.zenconverter.app.conversion.VideoFrameInterpolationMode
 import org.zenconverter.app.markdown.MarkdownAstParser
 import org.zenconverter.app.markdown.MarkdownPdfRenderer
+import org.zenconverter.app.ocr.BinaOcr
+import org.zenconverter.app.ocr.OcrOutputFormat
+import org.zenconverter.app.ocr.core.BinaOutputs
+import org.zenconverter.app.ocr.core.OcrPageResult
 import org.zenconverter.app.settings.AppPreferences
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
@@ -313,6 +317,14 @@ class ConversionService : Service() {
             (ConversionTaskStore.aggregateProgress() * 100).toInt(),
             force = true
         )
+
+        if (
+            (input.category == ConversionMediaCategory.Image || input.category == ConversionMediaCategory.Pdf) &&
+            TargetId.fromKey(input.targetFormat)?.isOcr == true
+        ) {
+            startOcrExport(input, tempFile, outputProfile)
+            return
+        }
 
         if (input.category == ConversionMediaCategory.Image) {
             startImageExport(input, tempFile, outputProfile)
@@ -2249,9 +2261,55 @@ class ConversionService : Service() {
         firstTempFile: File,
         outputProfile: OutputProfile
     ): List<File> {
+        val tempFiles = mutableListOf<File>()
+        try {
+            renderPdfPages(
+                input = input,
+                renderProfile = pdfRenderProfileFor(input.pdfOptions.renderQuality),
+                sizeProgressStart = 0.03f,
+                sizeProgressEnd = 0.18f,
+                pageProgressStart = 0.20f,
+                pageProgressEnd = 0.95f
+            ) { pageIndex, _, bitmap ->
+                val outputFile = if (pageIndex == 0) {
+                    firstTempFile.apply { if (exists()) delete() }
+                } else {
+                    createTempFileForPdfPage(input, outputProfile.extension, pageIndex)
+                }
+                throwIfConversionCancelled()
+                tempFiles.add(outputFile)
+                writeBitmapImageFile(
+                    bitmap,
+                    outputFile,
+                    outputProfile,
+                    input.imageOptions.quality,
+                    shouldUseWebpLossless(outputProfile, input.imageOptions)
+                )
+                throwIfConversionCancelled()
+            }
+            return tempFiles
+        } catch (throwable: Throwable) {
+            tempFiles.forEach { it.delete() }
+            throw throwable
+        }
+    }
+
+    /**
+     * Renders every page of the input PDF with [PdfRenderer] into one reusable white
+     * bitmap sized by [renderProfile] and hands each page to [onPage]. Shared by the
+     * PDF-to-image export and the PDF OCR path.
+     */
+    private fun renderPdfPages(
+        input: ConversionTaskInput,
+        renderProfile: PdfRenderProfile,
+        sizeProgressStart: Float,
+        sizeProgressEnd: Float,
+        pageProgressStart: Float,
+        pageProgressEnd: Float,
+        onPage: (pageIndex: Int, pageCount: Int, bitmap: Bitmap) -> Unit
+    ) {
         throwIfConversionCancelled()
         val rendererSource = openPdfRendererSource(input)
-        val tempFiles = mutableListOf<File>()
         var reusableBitmap: Bitmap? = null
         try {
             val renderer = rendererSource.renderer
@@ -2267,10 +2325,10 @@ class ConversionService : Service() {
                 } finally {
                     page.close()
                 }
-                updateImageProgress(progressForIndexedWork(pageIndex, pageCount, 0.03f, 0.18f))
+                updateImageProgress(progressForIndexedWork(pageIndex, pageCount, sizeProgressStart, sizeProgressEnd))
             }
 
-            val renderSize = pdfRenderBitmapSizeFor(pageSizes, input.pdfOptions.renderQuality)
+            val renderSize = pdfRenderBitmapSizeFor(pageSizes, renderProfile)
             reusableBitmap = Bitmap.createBitmap(
                 renderSize.width,
                 renderSize.height,
@@ -2291,35 +2349,111 @@ class ConversionService : Service() {
                         PdfRenderer.Page.RENDER_MODE_FOR_PRINT
                     )
                     throwIfConversionCancelled()
-                    val outputFile = if (pageIndex == 0) {
-                        firstTempFile.apply { if (exists()) delete() }
-                    } else {
-                        createTempFileForPdfPage(input, outputProfile.extension, pageIndex)
-                    }
-                    throwIfConversionCancelled()
-                    tempFiles.add(outputFile)
-                    writeBitmapImageFile(
-                        reusableBitmap,
-                        outputFile,
-                        outputProfile,
-                        input.imageOptions.quality,
-                        shouldUseWebpLossless(outputProfile, input.imageOptions)
-                    )
-                    throwIfConversionCancelled()
+                    onPage(pageIndex, pageCount, reusableBitmap)
                 } finally {
                     page.close()
                 }
-                updateImageProgress(progressForIndexedWork(pageIndex, pageCount, 0.20f, 0.95f))
+                updateImageProgress(progressForIndexedWork(pageIndex, pageCount, pageProgressStart, pageProgressEnd))
             }
-
-            return tempFiles
-        } catch (throwable: Throwable) {
-            tempFiles.forEach { it.delete() }
-            throw throwable
         } finally {
             reusableBitmap?.recycle()
             rendererSource.close()
         }
+    }
+
+    private fun startOcrExport(
+        input: ConversionTaskInput,
+        tempFile: File,
+        outputProfile: OutputProfile
+    ) {
+        serviceScope.launch {
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    writeOcrExport(input, tempFile)
+                }
+            }.onSuccess {
+                if (ConversionTaskStore.isCancelled()) {
+                    tempFile.delete()
+                    cancelRun()
+                    return@onSuccess
+                }
+                ConversionTaskStore.updateProgress(taskIndex, PROGRESS_BEFORE_SAVE)
+                saveCompletedExport(
+                    input = input,
+                    tempFile = tempFile,
+                    outputDisplayNameOverride = "${sanitizedBaseNameFor(input)}_ocr.${outputProfile.extension}"
+                )
+            }.onFailure { exception ->
+                tempFile.delete()
+                if (exception is CancellationException) {
+                    return@onFailure
+                }
+                Log.w(TAG, "Could not run OCR export", exception)
+                failCurrentTask(
+                    when {
+                        exception is LocalizedFailure -> exception.description
+                        input.category == ConversionMediaCategory.Pdf &&
+                            (exception is InvalidPasswordException || exception is SecurityException) ->
+                            pdfFailureMessageFor(exception)
+                        exception is OutOfMemoryError -> localizedText(R.string.message_ocr_out_of_memory)
+                        else -> exception.localizedFailure(R.string.message_ocr_failed)
+                    }
+                )
+            }
+        }
+    }
+
+    /** Persian OCR (Bina 0.4 Microscopy): image -> one page; PDF -> each rendered page. */
+    private fun writeOcrExport(input: ConversionTaskInput, outputFile: File) {
+        val format = OcrOutputFormat.forTarget(TargetId.fromKey(input.targetFormat))
+            ?: throw LocalizedFailure(localizedText(R.string.message_unsupported_output_format))
+        if (BinaOcr.isLikelyEmulator()) {
+            throw LocalizedFailure(localizedText(R.string.message_ocr_emulator_unsupported))
+        }
+        throwIfConversionCancelled()
+        updateImageProgress(0.02f)
+        val results = mutableListOf<OcrPageResult>()
+        val cancelled = { ConversionTaskStore.isCancelled() || Thread.currentThread().isInterrupted }
+        BinaOcr.open(this).use { ocr ->
+            updateImageProgress(0.06f)
+            if (input.category == ConversionMediaCategory.Pdf) {
+                renderPdfPages(
+                    input = input,
+                    renderProfile = OCR_PDF_RENDER_PROFILE,
+                    sizeProgressStart = 0.06f,
+                    sizeProgressEnd = 0.08f,
+                    pageProgressStart = 0.08f,
+                    pageProgressEnd = 0.92f
+                ) { pageIndex, pageCount, bitmap ->
+                    val rgb = BinaOcr.toRgb(bitmap)
+                    val page = ocr.recognize(rgb, cancelled) { f ->
+                        updateImageProgress(0.08f + 0.84f * (pageIndex + f) / pageCount)
+                    }
+                    results += OcrPageResult(pageIndex + 1, rgb.width, rgb.height, page)
+                }
+            } else {
+                val bitmap = decodeImageBitmap(input.inputUri, maxLongSidePixels = OCR_MAX_IMAGE_LONG_SIDE)
+                    ?: throw LocalizedFailure(localizedText(R.string.text_task_message_image_engine_could_not_decode_this_input))
+                val rgb = try {
+                    BinaOcr.toRgb(bitmap)
+                } finally {
+                    bitmap.recycle()
+                }
+                throwIfConversionCancelled()
+                updateImageProgress(0.15f)
+                val page = ocr.recognize(rgb, cancelled) { f -> updateImageProgress(0.15f + 0.77f * f) }
+                results += OcrPageResult(1, rgb.width, rgb.height, page)
+                updateImageProgress(0.92f)
+            }
+        }
+        throwIfConversionCancelled()
+        when (format) {
+            OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results), Charsets.UTF_8)
+            OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName), Charsets.UTF_8)
+            OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it) }
+            OcrOutputFormat.Pdf -> BinaOcr.writePdf(this, results, outputFile)
+        }
+        updateImageProgress(0.96f)
     }
 
     private fun openPdfRendererSource(input: ConversionTaskInput): PdfRendererSource {
@@ -2514,8 +2648,12 @@ class ConversionService : Service() {
     private fun pdfRenderBitmapSizeFor(
         pageSizes: List<PdfPageSize>,
         quality: PdfRenderQuality
+    ): PdfBitmapSize = pdfRenderBitmapSizeFor(pageSizes, pdfRenderProfileFor(quality))
+
+    private fun pdfRenderBitmapSizeFor(
+        pageSizes: List<PdfPageSize>,
+        profile: PdfRenderProfile
     ): PdfBitmapSize {
-        val profile = pdfRenderProfileFor(quality)
         val maxPageWidth = pageSizes.maxOf { it.width }.coerceAtLeast(1)
         val maxPageHeight = pageSizes.maxOf { it.height }.coerceAtLeast(1)
         val scale = profile.dpi / PDF_POINTS_PER_INCH
@@ -7944,6 +8082,11 @@ class ConversionService : Service() {
 
     private fun outputProfileFor(input: ConversionTaskInput): OutputProfile? {
         input.customParameters?.let { return customOutputProfile(it.output) }
+        if (input.category == ConversionMediaCategory.Image || input.category == ConversionMediaCategory.Pdf) {
+            OcrOutputFormat.forTarget(TargetId.fromKey(input.targetFormat))?.let { format ->
+                return OutputProfile(extension = format.extension, mimeType = format.mimeType, kind = OutputMediaKind.Document)
+            }
+        }
         return when (input.category) {
             ConversionMediaCategory.Video -> mediaOutputProfile(videoTargetExtensionFor(input.targetFormat))
             ConversionMediaCategory.Audio -> mediaOutputProfile(audioTargetExtensionFor(input.targetFormat))
@@ -8502,6 +8645,9 @@ class ConversionService : Service() {
         private const val NOTIFICATION_UPDATE_MIN_INTERVAL_MS = 500L
         private const val COPY_BUFFER_SIZE = 1024 * 1024
         private const val PROGRESS_BEFORE_SAVE = 0.98f
+        // Bina's reference renders PDF pages at 200 dpi; cap very large pages.
+        private val OCR_PDF_RENDER_PROFILE = PdfRenderProfile(dpi = 200f, maxLongSidePixels = 3508, maxPixels = 12_000_000L)
+        private const val OCR_MAX_IMAGE_LONG_SIDE = 4096
         private const val MAX_IMAGE_DECODE_PIXELS = 64_000_000L
         private const val SUPER_RESOLUTION_MIN_PIXELS = 64_000_000L
         private const val SUPER_RESOLUTION_MAX_PIXELS = 512_000_000L

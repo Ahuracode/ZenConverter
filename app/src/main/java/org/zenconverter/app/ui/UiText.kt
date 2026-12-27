@@ -789,6 +789,9 @@ internal class UiText(private val context: Context) {
     }
 
     val categoryContactSheet: String get() = text(R.string.category_contact_sheet)
+    val categoryPersianOcr: String get() = text(R.string.category_persian_ocr)
+    val ocrTargetSummary: String get() = text(R.string.ocr_target_summary)
+    val ocrModelAttribution: String get() = text(R.string.ocr_model_attribution)
     val settingsActionBarPosition: String get() = text(R.string.settings_action_bar_position)
     val settingsActionBarPositionBottom: String get() = text(R.string.settings_action_bar_position_bottom)
     val settingsActionBarPositionTop: String get() = text(R.string.settings_action_bar_position_top)
@@ -1194,6 +1197,11 @@ internal class UiText(private val context: Context) {
             "pdf_decrypt" -> text(R.string.text_option_value_decrypt_pdf)
             "pdf_compress" -> text(R.string.text_option_value_compress_pdf)
             "pdf_split" -> text(R.string.ui_pdf_split)
+            "ocr_txt" -> text(R.string.target_ocr_txt)
+            "ocr_docx" -> text(R.string.target_ocr_docx)
+            "ocr_pdf" -> text(R.string.target_ocr_pdf)
+            "ocr_json" -> text(R.string.target_ocr_json)
+            "Persian OCR" -> text(R.string.option_persian_ocr_hint)
             "Split pages" -> text(R.string.option_pdf_split_hint)
             "Markdown to PDF" -> text(R.string.option_markdown_to_pdf_hint)
             "md_page_a4" -> "A4"

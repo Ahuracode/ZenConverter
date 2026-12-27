@@ -323,7 +323,11 @@ enum class FileCategory(
             TargetFormat(TargetId.Png, "png", "Supports transparency"),
             TargetFormat(TargetId.Webp, "webp", "Supports transparency"),
             TargetFormat(TargetId.Ico, "ico", "Icon"),
-            TargetFormat(TargetId.Pdf, "pdf", "PDF")
+            TargetFormat(TargetId.Pdf, "pdf", "PDF"),
+            TargetFormat(TargetId.OcrTxt, "txt", "Persian OCR"),
+            TargetFormat(TargetId.OcrDocx, "docx", "Persian OCR"),
+            TargetFormat(TargetId.OcrPdf, "pdf", "Persian OCR"),
+            TargetFormat(TargetId.OcrJson, "json", "Persian OCR")
         )
     ),
     Pdf(
@@ -338,7 +342,11 @@ enum class FileCategory(
             TargetFormat(TargetId.Txt, "txt", "Text layer"),
             TargetFormat(TargetId.Md, "md", "Markdown"),
             TargetFormat(TargetId.PdfEncrypt, "pdf", "Password protect"),
-            TargetFormat(TargetId.PdfDecrypt, "pdf", "Remove password")
+            TargetFormat(TargetId.PdfDecrypt, "pdf", "Remove password"),
+            TargetFormat(TargetId.OcrTxt, "txt", "Persian OCR"),
+            TargetFormat(TargetId.OcrDocx, "docx", "Persian OCR"),
+            TargetFormat(TargetId.OcrPdf, "pdf", "Persian OCR"),
+            TargetFormat(TargetId.OcrJson, "json", "Persian OCR")
         )
     ),
     Document(
@@ -3120,7 +3128,9 @@ private fun BatchTargetOptions(
         },
         label = "BatchTargetOptions"
     ) {
-        when (category) {
+        if (target.targetFormat.id.isOcr) {
+            OcrTargetInfo(texts)
+        } else when (category) {
             FileCategory.Video -> BatchVideoTargetOptions(
                 texts = texts,
                 files = files,
@@ -7649,6 +7659,8 @@ private fun FileRow(
             }
             val initialSubcatId = remember(file.id, selectedTarget) {
                 when {
+                    selectedTarget.targetFormat.id.isOcr -> "ocr"
+                    subcategories.any { it.id == "convert" } -> "convert"
                     selectedTarget.targetFormat.id in setOf(TargetId.ContactSheetJpg, TargetId.ContactSheetPng) -> "contact_sheet"
                     selectedTarget.category == FileCategory.Audio -> "audio"
                     else -> "video"
@@ -7661,6 +7673,8 @@ private fun FileRow(
             }
             LaunchedEffect(selectedTarget) {
                 val targetSubcat = when {
+                    selectedTarget.targetFormat.id.isOcr -> "ocr"
+                    subcategories.any { it.id == "convert" } -> "convert"
                     selectedTarget.targetFormat.id in setOf(TargetId.ContactSheetJpg, TargetId.ContactSheetPng) -> "contact_sheet"
                     selectedTarget.category == FileCategory.Audio -> "audio"
                     else -> "video"
@@ -7867,7 +7881,9 @@ private fun QueuedFileOptionsPanel(
         },
         label = "QueuedFileOptions"
     ) {
-        when (file.category) {
+        if (TargetId.fromKey(file.targetFormat)?.isOcr == true) {
+            OcrTargetInfo(texts)
+        } else when (file.category) {
             FileCategory.Video -> VideoOptions(
                 texts = texts,
                 menuPrefix = menuPrefix,
@@ -8834,10 +8850,36 @@ private data class TargetSubcategory(
     val targets: List<ExternalImportTarget>
 )
 
+/** Hint and model attribution shown for the on-device Persian OCR targets. */
+@Composable
+private fun OcrTargetInfo(texts: UiText) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = texts.ocrTargetSummary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = texts.ocrModelAttribution,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 private fun buildTargetSubcategories(
     allTargets: List<ExternalImportTarget>,
     texts: UiText
 ): List<TargetSubcategory> {
+    val ocrTargets = allTargets.filter { it.targetFormat.id.isOcr }
+    val otherTargets = allTargets.filterNot { it.targetFormat.id.isOcr }
+    if (ocrTargets.isNotEmpty() && otherTargets.isNotEmpty()) {
+        val category = otherTargets.first().category
+        return listOf(
+            TargetSubcategory("convert", texts.categoryLabel(category), otherTargets),
+            TargetSubcategory("ocr", texts.categoryPersianOcr, ocrTargets)
+        )
+    }
     val hasVideo = allTargets.any { it.category == FileCategory.Video && it.targetFormat.id !in setOf(TargetId.ContactSheetJpg, TargetId.ContactSheetPng) }
     val hasAudio = allTargets.any { it.category == FileCategory.Audio }
     val hasContactSheet = allTargets.any { it.targetFormat.id in setOf(TargetId.ContactSheetJpg, TargetId.ContactSheetPng) }

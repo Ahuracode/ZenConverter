@@ -33,7 +33,15 @@ enum class TargetId(val key: String) {
     Vtt("VTT"),
     Lrc("LRC"),
     Ass("ASS"),
-    CustomFfmpeg("custom_ffmpeg");
+    CustomFfmpeg("custom_ffmpeg"),
+    OcrTxt("ocr_txt"),
+    OcrDocx("ocr_docx"),
+    OcrPdf("ocr_pdf"),
+    OcrJson("ocr_json");
+
+    /** On-device Persian OCR targets (image and PDF inputs). */
+    val isOcr: Boolean
+        get() = this == OcrTxt || this == OcrDocx || this == OcrPdf || this == OcrJson
 
     val isContactSheet: Boolean
         get() = this == ContactSheetJpg || this == ContactSheetPng
