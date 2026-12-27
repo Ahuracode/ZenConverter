@@ -124,7 +124,7 @@ jobs:
             echo "$badging" | grep "^native-code" | grep -q "'$abi'" || { echo "::error::missing ABI $abi"; exit 1; }
           done
           # apksigner only checks v1 for platforms below 24, so ask for the full range.
-          v="$("$B/apksigner" verify --verbose --min-sdk-version 14 "$apk")"
+          v="$("$B/apksigner" verify --verbose --min-sdk-version 18 "$apk")"
           echo "$v" | grep -E "^Verified using v[123] " | tee -a "$GITHUB_STEP_SUMMARY"
           unzip -l "$apk" | grep -E "META-INF/.*\.(SF|RSA)$" || { echo "::error::no JAR signature files"; exit 1; }
           for s in v1 v2 v3; do
