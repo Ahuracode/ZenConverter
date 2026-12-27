@@ -17,3 +17,7 @@
 
 # ONNX Runtime's JNI layer looks up its Java classes and fields by name.
 -keep class ai.onnxruntime.** { *; }
+
+# Persian OCR (Bina): keep the Kotlin port intact so stack traces stay readable and
+# nothing reachable only through ONNX Runtime callbacks is stripped.
+-keep class org.zenconverter.app.ocr.** { *; }

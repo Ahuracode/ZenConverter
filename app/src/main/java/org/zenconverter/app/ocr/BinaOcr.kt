@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -44,14 +43,6 @@ enum class OcrOutputFormat(val extension: String, val mimeType: String) {
 object BinaOcr {
     private const val ASSET_DIR = "ocr/bina"
     private const val FONT_ASSET = "fonts/Vazirmatn-Regular.ttf"
-
-    /** ONNX Runtime's arm64 library crashes under the x86 emulator's ARM translation (see ADR 0019). */
-    fun isLikelyEmulator(): Boolean {
-        val fp = Build.FINGERPRINT.orEmpty()
-        val hw = Build.HARDWARE.orEmpty()
-        return fp.startsWith("generic") || fp.contains("emulator") || fp.contains("sdk_gphone") ||
-            hw.contains("goldfish") || hw.contains("ranchu") || Build.PRODUCT.orEmpty().contains("sdk")
-    }
 
     fun open(context: Context, threads: Int = defaultThreads()): BinaMicroscopy {
         val assets = context.assets

@@ -11,5 +11,5 @@
     <string name="ocr_model_attribution">مدل: Bina 0.4 Microscopy از Reza2kn · CC BY-NC 4.0 (فقط استفادهٔ غیرتجاری)</string>
     <string name="message_ocr_failed">نویسه‌خوانی فارسی ناموفق بود</string>
     <string name="message_ocr_out_of_memory">حافظه برای نویسه‌خوانی این صفحه کافی نیست</string>
-    <string name="message_ocr_emulator_unsupported">نویسه‌خوان فارسی به دستگاه واقعی arm64 نیاز دارد و روی شبیه‌ساز در دسترس نیست</string>
+    <string name="message_ocr_engine_unavailable">موتور نویسه‌خوانی فارسی روی این دستگاه اجرا نشد</string>
 </resources>

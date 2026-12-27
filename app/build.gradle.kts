@@ -47,17 +47,23 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.zenconverter.app"
+        // Distinct id so this fork installs side by side with upstream ZenConverter
+        // (Jasonzhu1207 builds signed with a different key use org.zenconverter.app).
+        applicationId = "org.zenconverter.app.ahura"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode.get()
         versionName = appVersionName.get()
-        buildConfigField("boolean", "ENABLE_GITHUB_UPDATES", "true")
+        // The in-app updater downloads upstream release APKs (other id and signing key),
+        // which cannot update this fork, so it stays off here.
+        buildConfigField("boolean", "ENABLE_GITHUB_UPDATES", "false")
 
         ndk {
-            // Release APKs are arm64-only to match the native Office2PDF and
-            // FFmpeg inputs while keeping the single APK smaller.
-            abiFilters += "arm64-v8a"
+            // Universal APK: every phone ABI. ONNX Runtime (Persian OCR) ships all four;
+            // the prebuilt FFmpegKit/Office2PDF/NCNN/WOFF2 libraries exist only for
+            // arm64-v8a, and their wrappers already report "not available on this
+            // device" when the library is missing.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
         }
     }
 
@@ -67,6 +73,7 @@ android {
     val releaseStorePassword = localProperty("RELEASE_STORE_PASSWORD")
     val releaseKeyAlias = localProperty("RELEASE_KEY_ALIAS")
     val releaseKeyPassword = localProperty("RELEASE_KEY_PASSWORD")
+    val releaseStoreType = localProperty("RELEASE_STORE_TYPE")
     val hasReleaseSigning =
         releaseStoreFile.isFile &&
             releaseStorePassword != null &&
@@ -91,6 +98,10 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                releaseStoreType?.let { storeType = it }
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
         if (hasPlaySigning) {

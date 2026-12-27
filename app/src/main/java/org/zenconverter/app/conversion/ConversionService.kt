@@ -2407,14 +2407,21 @@ class ConversionService : Service() {
     private fun writeOcrExport(input: ConversionTaskInput, outputFile: File) {
         val format = OcrOutputFormat.forTarget(TargetId.fromKey(input.targetFormat))
             ?: throw LocalizedFailure(localizedText(R.string.message_unsupported_output_format))
-        if (BinaOcr.isLikelyEmulator()) {
-            throw LocalizedFailure(localizedText(R.string.message_ocr_emulator_unsupported))
-        }
         throwIfConversionCancelled()
         updateImageProgress(0.02f)
         val results = mutableListOf<OcrPageResult>()
         val cancelled = { ConversionTaskStore.isCancelled() || Thread.currentThread().isInterrupted }
-        BinaOcr.open(this).use { ocr ->
+        // The universal APK ships ONNX Runtime for every ABI; if the engine still cannot start on
+        // this device (missing native library, unsupported CPU, broken model), fail gracefully.
+        val engine = try {
+            BinaOcr.open(this)
+        } catch (error: OutOfMemoryError) {
+            throw error
+        } catch (error: Throwable) {
+            Log.w(TAG, "Persian OCR engine could not start", error)
+            throw LocalizedFailure(localizedText(R.string.message_ocr_engine_unavailable))
+        }
+        engine.use { ocr ->
             updateImageProgress(0.06f)
             if (input.category == ConversionMediaCategory.Pdf) {
                 renderPdfPages(

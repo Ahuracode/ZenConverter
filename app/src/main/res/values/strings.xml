@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">ZenConverter</string>
+    <string name="app_name" translatable="false">ZenConverter OCR</string>
     <string name="a11y_add_split_point">Add split point</string>
     <string name="a11y_remove_split_point">Remove split point</string>
     <string name="contact_sheet_audio">"Audio: "</string>
@@ -822,5 +822,5 @@
     <string name="ocr_model_attribution">Model: Bina 0.4 Microscopy by Reza2kn · CC BY-NC 4.0 (non-commercial use only)</string>
     <string name="message_ocr_failed">Persian OCR failed</string>
     <string name="message_ocr_out_of_memory">Not enough memory to run OCR on this page</string>
-    <string name="message_ocr_emulator_unsupported">Persian OCR needs a physical arm64 device and is not available on emulators</string>
+    <string name="message_ocr_engine_unavailable">Persian OCR engine could not start on this device</string>
 </resources>

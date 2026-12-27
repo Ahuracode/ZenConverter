@@ -1,0 +1,196 @@
+name: Android Universal Release (fork)
+
+# Signed, universal-ABI release APK for the Ahuracode fork (applicationId
+# org.zenconverter.app.ahura), plus emulator install diagnostics.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-universal-release.yml"
+      - ".github/scripts/install-diagnostics.sh"
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: android-universal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BT: build-tools/36.0.0
+
+jobs:
+  universal-apk:
+    name: Build signed universal release APK
+    if: github.repository == 'Ahuracode/ZenConverter'
+    runs-on: ubuntu-latest
+    outputs:
+      apk_name: ${{ steps.out.outputs.apk_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Check translations
+        run: python3 scripts/check_translations.py
+
+      - name: Restore release signing config
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZC_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ZC_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZC_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ZC_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for v in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::Missing signing secret for $v"; exit 1; fi
+          done
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > ci-release.jks
+          {
+            echo "RELEASE_STORE_FILE=ci-release.jks"
+            echo "RELEASE_STORE_TYPE=pkcs12"
+            echo "RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } > local.properties
+          keytool -list -storetype pkcs12 -keystore ci-release.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+
+      - name: Build release APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -Pzenconverter.versionName="0.2.6-ocr.${{ github.run_number }}" \
+            -Pzenconverter.versionCode="$((2070000 + ${{ github.run_number }}))"
+
+      - name: Verify APK (apksigner, aapt2, zipalign, ABIs, OCR classes)
+        id: out
+        run: |
+          set -euo pipefail
+          B="$ANDROID_HOME/$BT"
+          src="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          name="ZenConverter-OCR-universal-${GITHUB_SHA::7}.apk"
+          mkdir -p dist && cp "$src" "dist/$name"
+          apk="dist/$name"
+          echo "apk_name=$name" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Universal APK'; echo '```'
+            ls -l "$apk"
+            "$B/apksigner" verify --verbose --print-certs "$apk" | grep -Ev '^WARNING' 
+            "$B/aapt2" dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label:|native-code|testOnly|application-debuggable|uses-feature)" || true
+            "$B/zipalign" -c -P 16 -v 4 "$apk" | tail -n 1
+            echo "lib dirs:"; unzip -l "$apk" | awk '{print $4}' | grep '^lib/' | sort
+            echo "ORT classes in dex: $(unzip -p "$apk" 'classes*.dex' | grep -a -c 'Lai/onnxruntime/OrtSession;' || true)"
+            echo "OCR classes in dex: $(unzip -p "$apk" 'classes*.dex' | grep -a -o 'Lorg/zenconverter/app/ocr/[A-Za-z/]*;' | sort -u | wc -l)"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          badging="$("$B/aapt2" dump badging "$apk")"
+          if echo "$badging" | grep -q "testOnly"; then echo "::error::APK is testOnly"; exit 1; fi
+          if echo "$badging" | grep -q "application-debuggable"; then echo "::error::APK is debuggable"; exit 1; fi
+          echo "$badging" | grep -q "package: name='org.zenconverter.app.ahura'" || { echo "::error::wrong applicationId"; exit 1; }
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            echo "$badging" | grep "^native-code" | grep -q "'$abi'" || { echo "::error::missing ABI $abi"; exit 1; }
+          done
+          v="$("$B/apksigner" verify --verbose "$apk")"
+          for s in v1 v2 v3; do
+            echo "$v" | grep -q "Verified using $s scheme (.*): true" || { echo "::error::not signed with $s"; exit 1; }
+          done
+          "$B/zipalign" -c 4 "$apk"
+          unzip -p "$apk" 'classes*.dex' | grep -a -q 'Lai/onnxruntime/OrtSession;' || { echo "::error::ONNX Runtime classes stripped"; exit 1; }
+          unzip -p "$apk" 'classes*.dex' | grep -a -q 'Lorg/zenconverter/app/ocr/core/BinaMicroscopy;' || { echo "::error::OCR classes stripped"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenConverter-universal-release-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish rolling pre-release on the fork
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=ocr-universal
+          gh release delete "$tag" -R "$GITHUB_REPOSITORY" -y --cleanup-tag || true
+          gh release create "$tag" dist/*.apk -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "ZenConverter OCR universal (${GITHUB_SHA::7})" \
+            --notes "Signed universal APK (arm64-v8a, armeabi-v7a, x86, x86_64), applicationId org.zenconverter.app.ahura. Installs next to upstream ZenConverter. Persian OCR works on all ABIs; video/audio (FFmpeg), Office->PDF, AI upscale and WOFF2 use arm64-only native libraries and are unavailable on 32-bit/x86 devices."
+
+  install-diagnostics:
+    name: Emulator install test (API ${{ matrix.api }} ${{ matrix.arch }})
+    needs: universal-apk
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 31
+            arch: x86_64
+            target: google_apis
+          - api: 26
+            arch: x86
+            target: default
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZenConverter-universal-release-apk
+          path: apks/universal
+
+      - name: Fetch comparison APKs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p apks
+          curl -sSfL -o apks/upstream.apk https://github.com/Jasonzhu1207/ZenConverter/releases/download/v0.2.6/ZenConverter-v0.2.6-arm64-v8a.apk
+          gh run download 52076462640 -R "$GITHUB_REPOSITORY" -n ZenConverter-debug-apk -D apks/old
+          mv apks/old/*.apk apks/old-debug.apk
+          mv apks/universal/*.apk apks/universal.apk
+          ls -l apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: ${{ matrix.arch }}
+          target: ${{ matrix.target }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash .github/scripts/install-diagnostics.sh install-diag-api${{ matrix.api }}.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          f=install-diag-api${{ matrix.api }}.txt
+          { echo "## Install diagnostics API ${{ matrix.api }} ${{ matrix.arch }}"; echo '```'; cat "$f" 2>/dev/null || echo "(no log)"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: install-diagnostics-api${{ matrix.api }}
+          path: install-diag-api*.txt
