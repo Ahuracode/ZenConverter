@@ -123,7 +123,10 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             echo "$badging" | grep "^native-code" | grep -q "'$abi'" || { echo "::error::missing ABI $abi"; exit 1; }
           done
-          v="$("$B/apksigner" verify --verbose "$apk")"
+          # apksigner only checks v1 for platforms below 24, so ask for the full range.
+          v="$("$B/apksigner" verify --verbose --min-sdk-version 14 "$apk")"
+          echo "$v" | grep -E "^Verified using v[123] " | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$apk" | grep -E "META-INF/.*\.(SF|RSA)$" || { echo "::error::no JAR signature files"; exit 1; }
           for s in v1 v2 v3; do
             echo "$v" | grep -q "Verified using $s scheme (.*): true" || { echo "::error::not signed with $s"; exit 1; }
           done
