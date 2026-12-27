@@ -79,21 +79,37 @@ jobs:
             -Pzenconverter.versionName="0.2.6-ocr.${{ github.run_number }}" \
             -Pzenconverter.versionCode="$((2070000 + ${{ github.run_number }}))"
 
+      - name: Re-sign with v1+v2+v3 (AGP omits v1 when minSdk >= 24)
+        env:
+          STORE_PASSWORD: ${{ secrets.ZC_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZC_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ZC_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          B="$ANDROID_HOME/$BT"
+          src="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          mkdir -p dist
+          "$B/zipalign" -f -p 4 "$src" dist/aligned.apk
+          "$B/apksigner" sign --ks ci-release.jks --ks-type pkcs12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "dist/ZenConverter-OCR-universal-${GITHUB_SHA::7}.apk" dist/aligned.apk
+          rm -f dist/aligned.apk dist/*.idsig
+          rm -f ci-release.jks
+
       - name: Verify APK (apksigner, aapt2, zipalign, ABIs, OCR classes)
         id: out
         run: |
           set -euo pipefail
           B="$ANDROID_HOME/$BT"
-          src="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
           name="ZenConverter-OCR-universal-${GITHUB_SHA::7}.apk"
-          mkdir -p dist && cp "$src" "dist/$name"
           apk="dist/$name"
           echo "apk_name=$name" >> "$GITHUB_OUTPUT"
           {
             echo '## Universal APK'; echo '```'
             ls -l "$apk"
             "$B/apksigner" verify --verbose --print-certs "$apk" | grep -Ev '^WARNING' 
-            "$B/aapt2" dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label:|native-code|testOnly|application-debuggable|uses-feature)" || true
+            "$B/aapt2" dump badging "$apk" | grep -E "^(package|sdkVersion|minSdkVersion|targetSdkVersion|application-label:|native-code|testOnly|application-debuggable|uses-feature)" || true
             "$B/zipalign" -c -P 16 -v 4 "$apk" | tail -n 1
             echo "lib dirs:"; unzip -l "$apk" | awk '{print $4}' | grep '^lib/' | sort
             echo "ORT classes in dex: $(unzip -p "$apk" 'classes*.dex' | grep -a -c 'Lai/onnxruntime/OrtSession;' || true)"
