@@ -296,24 +296,7 @@ class BinaMicroscopy(
                     val buf = t.floatBuffer
                     val probs = FloatArray(buf.remaining()).also { buf.get(it) }
                     for (j in 0 until n) {
-                        val sb = StringBuilder()
-                        var confSum = 0.0
-                        var kept = 0
-                        var prev = -1
-                        for (tIdx in 0 until tLen) {
-                            val base = (j * tLen + tIdx) * cls
-                            var bi = 0
-                            var bv = probs[base]
-                            for (q in 1 until cls) { val v = probs[base + q]; if (v > bv) { bv = v; bi = q } }
-                            if (bi != 0 && bi != prev) {
-                                // Class past the charset is PaddleOCR's appended space.
-                                sb.append(if (bi - 1 < alpha.size) alpha[bi - 1] else " ")
-                                confSum += bv.toDouble()
-                                kept++
-                            }
-                            prev = bi
-                        }
-                        res[ids[j]] = sb.toString().trim() to (if (kept > 0) confSum / kept else 0.0)
+                        res[ids[j]] = PpOcr.ctcGreedyDecode(probs, j * tLen * cls, tLen, cls, alpha)
                     }
                 }
             }
@@ -339,7 +322,7 @@ class BinaMicroscopy(
                 )
             }
         }
-        val width = max(8, Math.rint(cw * 48.0 / ch).toInt())
+        val width = PpOcr.cropWidth(cw, ch)
         return BinaImageOps.resize(
             U8Image(cw, ch, 3, canvas), width, 48,
             if (ch > 48) BinaImageOps.Interp.AREA else BinaImageOps.Interp.LINEAR

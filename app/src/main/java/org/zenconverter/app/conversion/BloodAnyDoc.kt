@@ -22,15 +22,10 @@ import java.util.concurrent.atomic.AtomicReference
  * Blocking; call from a background thread. Input is capped at the engine's 32 MiB.
  */
 object BloodAnyDoc {
-    private const val MAX_INPUT_BYTES = 32 * 1024 * 1024
+    private const val MAX_INPUT_BYTES = DocumentText.MAX_INPUT_BYTES
     private const val TIMEOUT_SECONDS = 90L
 
-    private val supportedFormats = setOf(
-        "csv", "rtf", "docx", "pptx", "xlsx", "odt", "odp", "ods",
-        "epub", "pdf", "doc", "ppt", "xls", "xlsb"
-    )
-
-    fun supports(format: String?): Boolean = format?.lowercase() in supportedFormats
+    fun supports(format: String?): Boolean = DocumentText.supports(format)
 
     /**
      * Convert [bytes] to Markdown, or null on any failure (unsupported format,
@@ -44,7 +39,7 @@ object BloodAnyDoc {
         val latch = CountDownLatch(1)
         val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         Handler(Looper.getMainLooper()).post {
-            runInWebView(context.applicationContext, base64, format.lowercase()) { markdown ->
+            runInWebView(context.applicationContext, base64, DocumentText.normalizeFormat(format)!!) { markdown ->
                 result.set(markdown)
                 latch.countDown()
             }

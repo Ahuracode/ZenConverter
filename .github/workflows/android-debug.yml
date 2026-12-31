@@ -129,3 +129,28 @@ jobs:
           path: |
             /tmp/py-out
             /tmp/kt-out
+
+  unit-tests:
+    name: OCR/document unit tests (JVM)
+    runs-on: ubuntu-latest
+    env:
+      KOTLIN_VERSION: 2.2.20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Kotlin compiler
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/kotlinc.zip "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip"
+          unzip -q /tmp/kotlinc.zip -d /tmp
+          echo "/tmp/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Run OCR/document unit tests
+        run: scripts/run-ocr-document-tests.sh

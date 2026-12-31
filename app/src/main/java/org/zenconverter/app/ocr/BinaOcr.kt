@@ -13,6 +13,8 @@ import org.zenconverter.app.conversion.TargetId
 import org.zenconverter.app.ocr.core.BinaMicroscopy
 import org.zenconverter.app.ocr.core.BinaModels
 import org.zenconverter.app.ocr.core.OcrPageResult
+import org.zenconverter.app.ocr.core.OcrModel
+import org.zenconverter.app.ocr.core.PpOcr
 import org.zenconverter.app.ocr.core.ReaderKind
 import org.zenconverter.app.ocr.core.U8Image
 import java.io.File
@@ -41,17 +43,6 @@ enum class OcrOutputFormat(val extension: String, val mimeType: String) {
  * CC BY-NC 4.0). The models ship in `assets/ocr/bina/`; inference runs on ONNX
  * Runtime's CPU provider through the pure-Kotlin port in `ocr.core`.
  */
-/** Selectable OCR recognition models; line detection is shared. */
-enum class OcrModel(val key: String, val rtl: Boolean) {
-    PersianBina("fa_bina", rtl = true),
-    EnglishPpOcrV4("en_ppocr_v4", rtl = false),
-    LatinPpOcrV5("latin_ppocr_v5", rtl = false);
-
-    companion object {
-        fun fromKey(key: String?): OcrModel = entries.firstOrNull { it.key == key } ?: PersianBina
-    }
-}
-
 object BinaOcr {
     private const val ASSET_DIR = "ocr/bina"
     private const val FONT_ASSET = "fonts/Vazirmatn-Regular.ttf"
@@ -88,8 +79,7 @@ object BinaOcr {
         reader = bytes("$dir/rec.onnx"),
         vocabJson = "",
         readerKind = ReaderKind.PpOcr,
-        charset = String(bytes("$dir/dict.txt"), Charsets.UTF_8).lines()
-            .let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
+        charset = PpOcr.parseCharset(String(bytes("$dir/dict.txt"), Charsets.UTF_8))
     )
 
     private fun defaultThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)

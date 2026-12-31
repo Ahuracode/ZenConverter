@@ -250,7 +250,7 @@ import org.zenconverter.app.model.RifeModelSpec
 import org.zenconverter.app.model.RifeModelUiState
 import org.zenconverter.app.office.OfficeFontSpec
 import org.zenconverter.app.office.OfficeFontUiState
-import org.zenconverter.app.ocr.OcrModel
+import org.zenconverter.app.ocr.core.OcrModel
 import org.zenconverter.app.settings.AppPreferences
 import org.zenconverter.app.updates.InstalledAppVersion
 import org.zenconverter.app.R

@@ -111,7 +111,7 @@ import org.zenconverter.app.conversion.VideoFrameInterpolationMode
 import org.zenconverter.app.markdown.MarkdownAstParser
 import org.zenconverter.app.markdown.MarkdownPdfRenderer
 import org.zenconverter.app.ocr.BinaOcr
-import org.zenconverter.app.ocr.OcrModel
+import org.zenconverter.app.ocr.core.OcrModel
 import org.zenconverter.app.ocr.OcrOutputFormat
 import org.zenconverter.app.ocr.core.BinaOutputs
 import org.zenconverter.app.ocr.core.OcrPageResult
@@ -1471,16 +1471,6 @@ class ConversionService : Service() {
     }
 
 
-    /** Strip the Markdown blood-anydoc emits down to plain text for TXT output. */
-    private fun markdownToPlainText(markdown: String): String = markdown.lineSequence()
-        .map { line ->
-            line.replace(Regex("^#{1,6}\\s+"), "")
-                .replace(Regex("^>\\s?"), "")
-                .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
-                .replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
-        }
-        .joinToString("\n")
-
     private fun writeOfficeDocumentExport(
         input: ConversionTaskInput,
         outputFile: File,
@@ -1489,12 +1479,12 @@ class ConversionService : Service() {
         val ext = outputProfile.extension.lowercase(Locale.US)
         if (ext == "txt" || ext == "md") {
             val format = officeInputExtensionFor(input)
-            if (format != null && BloodAnyDoc.supports(format)) {
+            if (format != null && DocumentText.shouldTryAnyDoc(ext, format)) {
                 throwIfConversionCancelled()
                 val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
                 if (markdown != null) {
                     outputFile.writeText(
-                        if (ext == "md") markdown else markdownToPlainText(markdown),
+                        if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
                         Charsets.UTF_8
                     )
                     throwIfConversionCancelled()
@@ -1783,7 +1773,7 @@ class ConversionService : Service() {
         }
 
         val ext = outputProfile.extension.lowercase(Locale.US)
-        if ((ext == "txt" || ext == "md") && input.pdfPasswordAt(0).isNullOrEmpty()) {
+        if (DocumentText.shouldTryAnyDocForPdf(ext, input.inputUris.ifEmpty { listOf(input.inputUri) }.size, !input.pdfPasswordAt(0).isNullOrEmpty())) {
             val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
             if (uris.size == 1) {
                 throwIfConversionCancelled()
@@ -1793,7 +1783,7 @@ class ConversionService : Service() {
                 val markdown = bytes?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
                 if (markdown != null) {
                     outputFile.writeText(
-                        if (ext == "md") markdown else markdownToPlainText(markdown),
+                        if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
                         Charsets.UTF_8
                     )
                     throwIfConversionCancelled()
@@ -2507,9 +2497,9 @@ class ConversionService : Service() {
         }
         throwIfConversionCancelled()
         when (format) {
-            OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results), Charsets.UTF_8)
-            OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName), Charsets.UTF_8)
-            OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it) }
+            OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results, rtl = ocrModel.rtl), Charsets.UTF_8)
+            OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName, ocrModel.displayName), Charsets.UTF_8)
+            OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it, rtl = ocrModel.rtl) }
             OcrOutputFormat.Pdf -> BinaOcr.writePdf(this, results, outputFile, rtl = ocrModel.rtl)
         }
         updateImageProgress(0.96f)
