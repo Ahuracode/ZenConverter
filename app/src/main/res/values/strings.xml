@@ -697,7 +697,7 @@
     <string name="ui_settings_quick_privacy_capsule">Metadata tools</string>
     <string name="ui_settings_back">Back</string>
     <string name="ui_settings_debug_log">Debug log</string>
-    <string name="ui_settings_debug_log_desc">Export this session's log as a Markdown (.md) file</string>
+    <string name="ui_settings_debug_log_desc">Export the log of this session as a Markdown (.md) file</string>
     <string name="ui_settings_debug_log_share">Share debug log</string>
     <string name="ui_settings_debug_log_failed">Could not export the debug log</string>
     <string name="project_identifier" translatable="false">Jasonzhu1207/ZenConverter</string>
