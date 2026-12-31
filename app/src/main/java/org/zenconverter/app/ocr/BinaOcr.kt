@@ -197,7 +197,7 @@ object BinaOcr {
         }
     }
 
-    fun writePdf(context: Context, pages: List<OcrPageResult>, file: File) {
-        file.outputStream().use { writePdf(context, pages, it) }
+    fun writePdf(context: Context, pages: List<OcrPageResult>, file: File, rtl: Boolean = true) {
+        file.outputStream().use { writePdf(context, pages, it, rtl) }
     }
 }
