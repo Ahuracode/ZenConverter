@@ -22,18 +22,68 @@ object DocumentText {
 
     fun supports(format: String?): Boolean = normalizeFormat(format) in supportedFormats
 
-    /** blood-anydoc is only a first attempt for TXT/Markdown output; anything else uses the old path. */
-    fun shouldTryAnyDoc(outputExtension: String?, inputFormat: String?): Boolean {
-        val ext = normalizeFormat(outputExtension) ?: return false
-        return (ext == "txt" || ext == "md") && supports(inputFormat)
+    /** Which engine a document conversion runs on, and why. */
+    enum class Engine { BLOOD_ANYDOC, INTERNAL_FALLBACK }
+
+    /**
+     * Routing decision, logged verbatim in the debug log so the chosen engine
+     * is provable from the exported Markdown report. [reason] is a stable
+     * machine-readable token, never user content.
+     */
+    data class RouteDecision(val engine: Engine, val reason: String) {
+        val useBloodAnyDoc: Boolean get() = engine == Engine.BLOOD_ANYDOC
     }
 
     /**
-     * PDF inputs additionally require a single, unencrypted file: blood-anydoc
-     * has no password support and the merge path owns multi-file PDFs.
+     * blood-anydoc is the PRIMARY engine for every supported document ->
+     * TXT/Markdown conversion. The internal Office/PDF service is only a
+     * fallback for genuinely unsupported cases, each named in [RouteDecision]:
+     * non-text output (blood-anydoc emits Markdown only), unsupported input
+     * format, encrypted PDF (no password support in the engine), empty input,
+     * or input over the engine's 32 MiB cap. A blood-anydoc runtime failure
+     * also falls back, logged by the caller as `blood-anydoc-failed`.
+     */
+    fun route(
+        outputExtension: String?,
+        inputFormat: String?,
+        inputBytes: Long? = null,
+        hasPassword: Boolean = false
+    ): RouteDecision {
+        val ext = normalizeFormat(outputExtension)
+        if (ext != "txt" && ext != "md") {
+            return RouteDecision(Engine.INTERNAL_FALLBACK, "unsupported-output")
+        }
+        if (!supports(inputFormat)) {
+            return RouteDecision(Engine.INTERNAL_FALLBACK, "unsupported-input")
+        }
+        if (hasPassword) {
+            return RouteDecision(Engine.INTERNAL_FALLBACK, "encrypted-pdf")
+        }
+        if (inputBytes != null && inputBytes <= 0L) {
+            return RouteDecision(Engine.INTERNAL_FALLBACK, "empty-input")
+        }
+        if (inputBytes != null && inputBytes > MAX_INPUT_BYTES) {
+            return RouteDecision(Engine.INTERNAL_FALLBACK, "input-too-large")
+        }
+        return RouteDecision(Engine.BLOOD_ANYDOC, "blood-anydoc-primary")
+    }
+
+    fun shouldTryAnyDoc(outputExtension: String?, inputFormat: String?): Boolean =
+        route(outputExtension, inputFormat).useBloodAnyDoc
+
+    /**
+     * PDF inputs: blood-anydoc runs per file, so multi-file PDFs are primary
+     * too (parts are concatenated by the caller). Only an encrypted file
+     * falls back, since the engine has no password support.
      */
     fun shouldTryAnyDocForPdf(outputExtension: String?, uriCount: Int, hasPassword: Boolean): Boolean =
-        shouldTryAnyDoc(outputExtension, "pdf") && uriCount == 1 && !hasPassword
+        uriCount >= 1 && route(outputExtension, "pdf", hasPassword = hasPassword).useBloodAnyDoc
+
+    /** Join per-file blood-anydoc Markdown parts into one TXT/Markdown output. */
+    fun combineParts(parts: List<String>, plainText: Boolean): String =
+        parts.joinToString("\n\n") { part ->
+            (if (plainText) markdownToPlainText(part) else part).trimEnd()
+        } + "\n"
 
     /** Strip Markdown (as emitted by blood-anydoc) down to plain text for TXT output. */
     fun markdownToPlainText(markdown: String): String = markdown.lineSequence()

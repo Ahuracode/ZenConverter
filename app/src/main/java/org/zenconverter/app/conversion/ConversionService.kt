@@ -1489,23 +1489,34 @@ class ConversionService : Service() {
         outputProfile: OutputProfile
     ) {
         val ext = outputProfile.extension.lowercase(Locale.US)
-        if (ext == "txt" || ext == "md") {
-            val format = officeInputExtensionFor(input)
-            if (format != null && DocumentText.shouldTryAnyDoc(ext, format)) {
+        // blood-anydoc is the primary document engine; the internal
+        // Office-to-PDF service below is fallback only. Every decision is
+        // logged so the exported debug report proves which engine ran.
+        val format = officeInputExtensionFor(input)
+        val decision = DocumentText.route(ext, format, queryOpenableSize(input.inputUri))
+        DebugLog.info(
+            "anydoc", "document engine selected",
+            "engine" to decision.engine.name, "reason" to decision.reason,
+            "inputFormat" to (format ?: "unknown"), "outputExtension" to ext
+        )
+        if (decision.useBloodAnyDoc && format != null) {
+            throwIfConversionCancelled()
+            val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
+            if (markdown != null) {
+                outputFile.writeText(
+                    if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
+                    Charsets.UTF_8
+                )
                 throwIfConversionCancelled()
-                val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
-                if (markdown != null) {
-                    outputFile.writeText(
-                        if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
-                        Charsets.UTF_8
-                    )
-                    throwIfConversionCancelled()
-                    updateImageProgress(0.95f)
-                    return
-                }
-                DebugLog.warn("anydoc", "blood-anydoc failed; falling back to Office-to-PDF", "format" to format)
-                Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
+                updateImageProgress(0.95f)
+                return
             }
+            DebugLog.warn(
+                "anydoc", "blood-anydoc failed; falling back to internal Office-to-PDF",
+                "engine" to DocumentText.Engine.INTERNAL_FALLBACK.name,
+                "reason" to "blood-anydoc-failed", "format" to format
+            )
+            Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
         }
         val pdfBytes = convertOfficeInputToPdfBytes(input)
         when (ext) {
@@ -1786,27 +1797,65 @@ class ConversionService : Service() {
         }
 
         val ext = outputProfile.extension.lowercase(Locale.US)
-        if (DocumentText.shouldTryAnyDocForPdf(ext, input.inputUris.ifEmpty { listOf(input.inputUri) }.size, !input.pdfPasswordAt(0).isNullOrEmpty())) {
-            val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
-            if (uris.size == 1) {
-                throwIfConversionCancelled()
-                val bytes = runCatching {
-                    contentResolver.openInputStream(uris.first())?.use { it.readBytes() }
-                }.getOrNull()
-                val markdown = bytes?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
-                if (markdown != null) {
-                    outputFile.writeText(
-                        if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
-                        Charsets.UTF_8
-                    )
-                    throwIfConversionCancelled()
-                    updateImageProgress(0.95f)
-                    return
-                }
-                DebugLog.warn("anydoc", "blood-anydoc failed; falling back to PDF text layer", "format" to "pdf")
-                Log.w(TAG, "blood-anydoc failed for pdf; falling back to PDF text layer path")
+        // blood-anydoc first, per file (multi-file included); the internal
+        // PDF text layer below is fallback only. Decisions are logged so the
+        // exported debug report proves which engine ran.
+        val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
+        val parts = mutableListOf<String>()
+        var fallbackReason: String? = null
+        for ((index, uri) in uris.withIndex()) {
+            throwIfConversionCancelled()
+            val decision = DocumentText.route(
+                ext, "pdf", queryOpenableSize(uri),
+                hasPassword = !input.pdfPasswordAt(index).isNullOrEmpty()
+            )
+            DebugLog.info(
+                "anydoc", "document engine selected",
+                "engine" to decision.engine.name, "reason" to decision.reason,
+                "inputFormat" to "pdf", "outputExtension" to ext,
+                "fileIndex" to index.toString(), "fileCount" to uris.size.toString()
+            )
+            if (!decision.useBloodAnyDoc) {
+                fallbackReason = decision.reason
+                break
             }
+            val bytes = runCatching {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(COPY_BUFFER_SIZE)
+                    while (true) {
+                        val read = stream.read(chunk)
+                        if (read == -1) break
+                        buffer.write(chunk, 0, read)
+                        if (buffer.size() > DocumentText.MAX_INPUT_BYTES) break
+                    }
+                    buffer.toByteArray()
+                }
+            }.getOrNull()
+            val markdown = bytes
+                ?.takeIf { it.size <= DocumentText.MAX_INPUT_BYTES }
+                ?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
+            if (markdown == null) {
+                fallbackReason = "blood-anydoc-failed"
+                break
+            }
+            parts += markdown
         }
+        if (fallbackReason == null && parts.size == uris.size) {
+            outputFile.writeText(
+                DocumentText.combineParts(parts, plainText = ext != "md"),
+                Charsets.UTF_8
+            )
+            throwIfConversionCancelled()
+            updateImageProgress(0.95f)
+            return
+        }
+        DebugLog.warn(
+            "anydoc", "falling back to internal PDF text layer",
+            "engine" to DocumentText.Engine.INTERNAL_FALLBACK.name,
+            "reason" to (fallbackReason ?: "blood-anydoc-failed"), "format" to "pdf"
+        )
+        Log.w(TAG, "blood-anydoc not used for pdf (${fallbackReason ?: "failed"}); internal text layer path")
         when (ext) {
             "pdf" -> writeMergedPdf(input, outputFile)
             "txt" -> writePdfTextFile(input, outputFile, TextDocumentFormat.PlainText)

@@ -221,8 +221,40 @@ private fun checkAnyDocDecisions() {
 
     expectTrue("pdf single unencrypted", DocumentText.shouldTryAnyDocForPdf("txt", 1, hasPassword = false))
     expectTrue("pdf encrypted skipped", !DocumentText.shouldTryAnyDocForPdf("txt", 1, hasPassword = true))
-    expectTrue("pdf multi-file skipped", !DocumentText.shouldTryAnyDocForPdf("md", 3, hasPassword = false))
+    expectTrue("pdf multi-file primary per file", DocumentText.shouldTryAnyDocForPdf("md", 3, hasPassword = false))
     expectTrue("pdf zero files skipped", !DocumentText.shouldTryAnyDocForPdf("md", 0, hasPassword = false))
+
+    // Routing: blood-anydoc primary, internal only as named fallback.
+    val primary = DocumentText.route("md", "docx", 1024L)
+    expectTrue("route docx->md blood primary", primary.useBloodAnyDoc)
+    expectEq("route primary reason", primary.reason, "blood-anydoc-primary")
+    expectTrue("route pdf->txt blood primary", DocumentText.route("txt", "pdf", 2048L).useBloodAnyDoc)
+    expectTrue("route xlsx->md blood primary", DocumentText.route("md", "xlsx").useBloodAnyDoc)
+    val pdfOut = DocumentText.route("pdf", "docx")
+    expectTrue("route docx->pdf internal", !pdfOut.useBloodAnyDoc)
+    expectEq("route pdf output reason", pdfOut.reason, "unsupported-output")
+    expectEq("route png reason", DocumentText.route("txt", "png").reason, "unsupported-input")
+    expectEq("route encrypted reason", DocumentText.route("txt", "pdf", hasPassword = true).reason, "encrypted-pdf")
+    expectEq("route empty reason", DocumentText.route("txt", "docx", 0L).reason, "empty-input")
+    expectEq(
+        "route too large reason",
+        DocumentText.route("md", "docx", DocumentText.MAX_INPUT_BYTES + 1L).reason,
+        "input-too-large"
+    )
+    expectTrue(
+        "route exactly at cap still primary",
+        DocumentText.route("md", "docx", DocumentText.MAX_INPUT_BYTES.toLong()).useBloodAnyDoc
+    )
+    expectEq(
+        "combine md parts",
+        DocumentText.combineParts(listOf("# A\n", "# B"), plainText = false),
+        "# A\n\n# B\n"
+    )
+    expectEq(
+        "combine txt parts strips markdown",
+        DocumentText.combineParts(listOf("# A", "**B**"), plainText = true),
+        "A\n\nB\n"
+    )
 }
 
 // ---- Markdown to plain text -------------------------------------------------
