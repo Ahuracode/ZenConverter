@@ -11,8 +11,8 @@
     <string name="ocr_model_attribution">مدل: Bina 0.4 Microscopy از Reza2kn · CC BY-NC 4.0 (فقط استفادهٔ غیرتجاری)</string>
     <string name="message_ocr_failed">نویسه‌خوانی فارسی ناموفق بود</string>
     <string name="ocr_model_persian">فارسی (بینا)</string>
-    <string name="ocr_model_english">انگلیسی (PP-OCRv4)</string>
-    <string name="ocr_model_latin">لاتین (PP-OCRv5)</string>
+    <string name="ocr_model_english">انگلیسی جایگزین (PP-OCRv4)</string>
+    <string name="ocr_model_latin">پیش‌فرض انگلیسی — لاتین (PP-OCRv5)</string>
     <string name="ocr_model_label">مدل OCR</string>
     <string name="message_ocr_out_of_memory">حافظه برای نویسه‌خوانی این صفحه کافی نیست</string>
     <string name="message_ocr_engine_unavailable">موتور نویسه‌خوانی فارسی روی این دستگاه اجرا نشد</string>

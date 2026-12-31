@@ -8872,8 +8872,8 @@ private fun OcrTargetInfo(texts: UiText) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val labels = listOf(
                 OcrModel.PersianBina to texts.ocrModelPersian,
-                OcrModel.EnglishPpOcrV4 to texts.ocrModelEnglish,
-                OcrModel.LatinPpOcrV5 to texts.ocrModelLatin
+                OcrModel.LatinPpOcrV5 to texts.ocrModelLatin,
+                OcrModel.EnglishPpOcrV4 to texts.ocrModelEnglish
             )
             for ((option, label) in labels) {
                 val selected = model == option

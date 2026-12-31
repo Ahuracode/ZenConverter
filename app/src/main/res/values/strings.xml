@@ -822,8 +822,8 @@
     <string name="ocr_model_attribution">Models: Bina 0.4 Microscopy by Reza2kn (CC BY-NC 4.0, non-commercial) · PP-OCRv4/v5 by PaddleOCR (Apache-2.0)</string>
     <string name="message_ocr_failed">OCR failed</string>
     <string name="ocr_model_persian">Persian (Bina)</string>
-    <string name="ocr_model_english">English (PP-OCRv4)</string>
-    <string name="ocr_model_latin">Latin (PP-OCRv5)</string>
+    <string name="ocr_model_english">English fallback (PP-OCRv4)</string>
+    <string name="ocr_model_latin">English default — Latin (PP-OCRv5)</string>
     <string name="ocr_model_label">OCR model</string>
     <string name="message_ocr_out_of_memory">Not enough memory to run OCR on this page</string>
     <string name="message_ocr_engine_unavailable">Persian OCR engine could not start on this device</string>

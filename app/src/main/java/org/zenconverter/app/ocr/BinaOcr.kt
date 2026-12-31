@@ -48,6 +48,9 @@ enum class OcrModel(val key: String, val rtl: Boolean) {
     LatinPpOcrV5("latin_ppocr_v5", rtl = false);
 
     companion object {
+        /** Default for English text (Latin PP-OCRv5); en PP-OCRv4 stays as fallback. */
+        val englishDefault: OcrModel = LatinPpOcrV5
+
         fun fromKey(key: String?): OcrModel = entries.firstOrNull { it.key == key } ?: PersianBina
     }
 }
