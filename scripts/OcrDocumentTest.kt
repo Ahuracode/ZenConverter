@@ -44,6 +44,7 @@ private fun checkModelSelection() {
     expectTrue("persian is rtl", OcrModel.PersianBina.rtl)
     expectTrue("english is ltr", !OcrModel.EnglishPpOcrV4.rtl)
     expectTrue("latin is ltr", !OcrModel.LatinPpOcrV5.rtl)
+    expectEq("english default is latin v5", OcrModel.englishDefault, OcrModel.LatinPpOcrV5)
     expectEq("keys are unique", OcrModel.entries.map { it.key }.toSet().size, OcrModel.entries.size)
 }
 

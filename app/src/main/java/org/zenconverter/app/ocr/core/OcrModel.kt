@@ -7,6 +7,9 @@ enum class OcrModel(val key: String, val rtl: Boolean, val displayName: String) 
     LatinPpOcrV5("latin_ppocr_v5", rtl = false, displayName = "PaddleOCR/latin_PP-OCRv5_mobile_rec");
 
     companion object {
+        /** Default for English text (Latin PP-OCRv5); en PP-OCRv4 stays as fallback. */
+        val englishDefault: OcrModel = LatinPpOcrV5
+
         /** Unknown or missing keys fall back to the Persian default. */
         fun fromKey(key: String?): OcrModel = entries.firstOrNull { it.key == key } ?: PersianBina
     }
