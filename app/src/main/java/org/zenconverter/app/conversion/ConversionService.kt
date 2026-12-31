@@ -111,11 +111,12 @@ import org.zenconverter.app.conversion.VideoFrameInterpolationMode
 import org.zenconverter.app.markdown.MarkdownAstParser
 import org.zenconverter.app.markdown.MarkdownPdfRenderer
 import org.zenconverter.app.ocr.BinaOcr
-import org.zenconverter.app.ocr.OcrModel
+import org.zenconverter.app.ocr.core.OcrModel
 import org.zenconverter.app.ocr.OcrOutputFormat
 import org.zenconverter.app.ocr.core.BinaOutputs
 import org.zenconverter.app.ocr.core.OcrPageResult
 import org.zenconverter.app.settings.AppPreferences
+import org.zenconverter.app.log.DebugLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -146,6 +147,7 @@ class ConversionService : Service() {
 
     @Volatile
     private var taskIndex = 0
+    private var taskStartedAtMs: Long = 0L
     private var currentTaskSaving = false
     private var notificationState = NotificationState.Idle
     private var notificationTitle: LocalizedText = localizedText(R.string.message_preparing)
@@ -309,6 +311,16 @@ class ConversionService : Service() {
                 }"
         )
 
+        DebugLog.info(
+            "conversion", "task started",
+            "index" to taskIndex.toString(),
+            "category" to input.category.name,
+            "target" to input.targetFormat,
+            "mime" to (input.mimeType ?: "unknown"),
+            "extension" to (input.extension ?: "unknown"),
+            "sizeBytes" to (input.inputInfo?.sizeBytes?.toString() ?: "unknown")
+        )
+        taskStartedAtMs = System.currentTimeMillis()
         val tempFile = createTempFileFor(input, outputProfile.extension)
         activeTempFile = tempFile
         currentTaskSaving = false
@@ -1471,38 +1483,40 @@ class ConversionService : Service() {
     }
 
 
-    /** Strip the Markdown blood-anydoc emits down to plain text for TXT output. */
-    private fun markdownToPlainText(markdown: String): String = markdown.lineSequence()
-        .map { line ->
-            line.replace(Regex("^#{1,6}\\s+"), "")
-                .replace(Regex("^>\\s?"), "")
-                .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
-                .replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
-        }
-        .joinToString("\n")
-
     private fun writeOfficeDocumentExport(
         input: ConversionTaskInput,
         outputFile: File,
         outputProfile: OutputProfile
     ) {
         val ext = outputProfile.extension.lowercase(Locale.US)
-        if (ext == "txt" || ext == "md") {
-            val format = officeInputExtensionFor(input)
-            if (format != null && BloodAnyDoc.supports(format)) {
+        // blood-anydoc is the primary document engine; the internal
+        // Office-to-PDF service below is fallback only. Every decision is
+        // logged so the exported debug report proves which engine ran.
+        val format = officeInputExtensionFor(input)
+        val decision = DocumentText.route(ext, format, queryOpenableSize(input.inputUri))
+        DebugLog.info(
+            "anydoc", "document engine selected",
+            "engine" to decision.engine.name, "reason" to decision.reason,
+            "inputFormat" to (format ?: "unknown"), "outputExtension" to ext
+        )
+        if (decision.useBloodAnyDoc && format != null) {
+            throwIfConversionCancelled()
+            val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
+            if (markdown != null) {
+                outputFile.writeText(
+                    if (ext == "md") markdown else DocumentText.markdownToPlainText(markdown),
+                    Charsets.UTF_8
+                )
                 throwIfConversionCancelled()
-                val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
-                if (markdown != null) {
-                    outputFile.writeText(
-                        if (ext == "md") markdown else markdownToPlainText(markdown),
-                        Charsets.UTF_8
-                    )
-                    throwIfConversionCancelled()
-                    updateImageProgress(0.95f)
-                    return
-                }
-                Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
+                updateImageProgress(0.95f)
+                return
             }
+            DebugLog.warn(
+                "anydoc", "blood-anydoc failed; falling back to internal Office-to-PDF",
+                "engine" to DocumentText.Engine.INTERNAL_FALLBACK.name,
+                "reason" to "blood-anydoc-failed", "format" to format
+            )
+            Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
         }
         val pdfBytes = convertOfficeInputToPdfBytes(input)
         when (ext) {
@@ -1783,26 +1797,65 @@ class ConversionService : Service() {
         }
 
         val ext = outputProfile.extension.lowercase(Locale.US)
-        if ((ext == "txt" || ext == "md") && input.pdfPasswordAt(0).isNullOrEmpty()) {
-            val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
-            if (uris.size == 1) {
-                throwIfConversionCancelled()
-                val bytes = runCatching {
-                    contentResolver.openInputStream(uris.first())?.use { it.readBytes() }
-                }.getOrNull()
-                val markdown = bytes?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
-                if (markdown != null) {
-                    outputFile.writeText(
-                        if (ext == "md") markdown else markdownToPlainText(markdown),
-                        Charsets.UTF_8
-                    )
-                    throwIfConversionCancelled()
-                    updateImageProgress(0.95f)
-                    return
-                }
-                Log.w(TAG, "blood-anydoc failed for pdf; falling back to PDF text layer path")
+        // blood-anydoc first, per file (multi-file included); the internal
+        // PDF text layer below is fallback only. Decisions are logged so the
+        // exported debug report proves which engine ran.
+        val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
+        val parts = mutableListOf<String>()
+        var fallbackReason: String? = null
+        for ((index, uri) in uris.withIndex()) {
+            throwIfConversionCancelled()
+            val decision = DocumentText.route(
+                ext, "pdf", queryOpenableSize(uri),
+                hasPassword = !input.pdfPasswordAt(index).isNullOrEmpty()
+            )
+            DebugLog.info(
+                "anydoc", "document engine selected",
+                "engine" to decision.engine.name, "reason" to decision.reason,
+                "inputFormat" to "pdf", "outputExtension" to ext,
+                "fileIndex" to index.toString(), "fileCount" to uris.size.toString()
+            )
+            if (!decision.useBloodAnyDoc) {
+                fallbackReason = decision.reason
+                break
             }
+            val bytes = runCatching {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(COPY_BUFFER_SIZE)
+                    while (true) {
+                        val read = stream.read(chunk)
+                        if (read == -1) break
+                        buffer.write(chunk, 0, read)
+                        if (buffer.size() > DocumentText.MAX_INPUT_BYTES) break
+                    }
+                    buffer.toByteArray()
+                }
+            }.getOrNull()
+            val markdown = bytes
+                ?.takeIf { it.size <= DocumentText.MAX_INPUT_BYTES }
+                ?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
+            if (markdown == null) {
+                fallbackReason = "blood-anydoc-failed"
+                break
+            }
+            parts += markdown
         }
+        if (fallbackReason == null && parts.size == uris.size) {
+            outputFile.writeText(
+                DocumentText.combineParts(parts, plainText = ext != "md"),
+                Charsets.UTF_8
+            )
+            throwIfConversionCancelled()
+            updateImageProgress(0.95f)
+            return
+        }
+        DebugLog.warn(
+            "anydoc", "falling back to internal PDF text layer",
+            "engine" to DocumentText.Engine.INTERNAL_FALLBACK.name,
+            "reason" to (fallbackReason ?: "blood-anydoc-failed"), "format" to "pdf"
+        )
+        Log.w(TAG, "blood-anydoc not used for pdf (${fallbackReason ?: "failed"}); internal text layer path")
         when (ext) {
             "pdf" -> writeMergedPdf(input, outputFile)
             "txt" -> writePdfTextFile(input, outputFile, TextDocumentFormat.PlainText)
@@ -2465,6 +2518,12 @@ class ConversionService : Service() {
         // The universal APK ships ONNX Runtime for every ABI; if the engine still cannot start on
         // this device (missing native library, unsupported CPU, broken model), fail gracefully.
         val ocrModel = OcrModel.fromKey(AppPreferences.ocrModelKey(this))
+        DebugLog.info(
+            "ocr", "ocr started",
+            "model" to ocrModel.key,
+            "format" to format.name,
+            "category" to input.category.name
+        )
         val engine = try {
             BinaOcr.open(this, ocrModel)
         } catch (error: OutOfMemoryError) {
@@ -2506,10 +2565,16 @@ class ConversionService : Service() {
             }
         }
         throwIfConversionCancelled()
+        DebugLog.info(
+            "ocr", "ocr finished",
+            "model" to ocrModel.key,
+            "pages" to results.size.toString(),
+            "lines" to results.sumOf { it.page.lines.size }.toString()
+        )
         when (format) {
-            OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results), Charsets.UTF_8)
-            OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName), Charsets.UTF_8)
-            OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it) }
+            OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results, rtl = ocrModel.rtl), Charsets.UTF_8)
+            OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName, ocrModel.displayName), Charsets.UTF_8)
+            OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it, rtl = ocrModel.rtl) }
             OcrOutputFormat.Pdf -> BinaOcr.writePdf(this, results, outputFile, rtl = ocrModel.rtl)
         }
         updateImageProgress(0.96f)
@@ -7678,6 +7743,13 @@ class ConversionService : Service() {
 
     private fun failCurrentTask(message: LocalizedText, diagnostic: String? = null) {
         val input = ConversionTaskStore.inputAt(taskIndex)
+        DebugLog.error(
+            "conversion", "task failed",
+            "index" to taskIndex.toString(),
+            "category" to (input?.category?.name ?: "unknown"),
+            "target" to (input?.targetFormat ?: "unknown"),
+            "durationMs" to (System.currentTimeMillis() - taskStartedAtMs).toString()
+        )
         Log.e(
             TAG,
             "Task failed index=$taskIndex message=$message " +
@@ -7701,6 +7773,11 @@ class ConversionService : Service() {
     }
 
     private fun finishRun() {
+        DebugLog.info(
+            "conversion", "run finished",
+            "tasks" to ConversionTaskStore.taskCount().toString(),
+            "failed" to ConversionTaskStore.tasks.count { it.status == ConversionTaskStatus.Failed }.toString()
+        )
         handler.removeCallbacksAndMessages(null)
         activeFfmpegSession = null
         activeTempFile = null

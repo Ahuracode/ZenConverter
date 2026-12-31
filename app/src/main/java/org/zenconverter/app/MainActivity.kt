@@ -26,6 +26,7 @@ import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import android.content.res.Configuration
 import org.zenconverter.app.i18n.AppLanguages
+import org.zenconverter.app.log.DebugLog
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -334,6 +335,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
         super.onCreate(savedInstanceState)
+        DebugLog.init(this)
         AppLanguages.migrate(this)
         restoreOutputLocationPreference()
         refreshEsrganModelState()

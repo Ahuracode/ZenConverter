@@ -35,6 +35,7 @@ import org.zenconverter.app.BuildConfig
 import org.zenconverter.app.R
 import org.zenconverter.app.i18n.AppLanguages
 import org.zenconverter.app.i18n.LanguageOption
+import org.zenconverter.app.log.DebugLog
 import org.zenconverter.app.settings.ActionBarPosition
 import org.zenconverter.app.ui.*
 import org.zenconverter.app.ui.theme.ZenDimensions
@@ -155,7 +156,23 @@ internal fun SettingsScreen(
                 SettingsRow(badgeIcon = Icons.Rounded.Code, title = texts.githubRepository,
                     showChevron = true, onClick = { openExternalLink(context, ZENCONVERTER_REPOSITORY_URL, texts.linkUnavailable) })
                 SettingsRow(badgeIcon = Icons.Rounded.Favorite, title = texts.supportDevelopment,
-                    showChevron = true, showDivider = false, onClick = onShowSupport)
+                    showChevron = true, onClick = onShowSupport)
+                SettingsRow(
+                    badgeIcon = Icons.Rounded.BugReport, title = texts.settingsDebugLog,
+                    subtitle = texts.settingsDebugLogDesc, showChevron = true, showDivider = false,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                DebugLog.shareReportIntent(context, texts.settingsDebugLogShare)
+                            )
+                        }.onFailure {
+                            android.widget.Toast.makeText(
+                                context, texts.settingsDebugLogFailed,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                )
             }
         }
         if (BuildConfig.ENABLE_GITHUB_UPDATES) {
