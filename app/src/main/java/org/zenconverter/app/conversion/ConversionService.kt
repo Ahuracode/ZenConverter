@@ -116,6 +116,7 @@ import org.zenconverter.app.ocr.OcrOutputFormat
 import org.zenconverter.app.ocr.core.BinaOutputs
 import org.zenconverter.app.ocr.core.OcrPageResult
 import org.zenconverter.app.settings.AppPreferences
+import org.zenconverter.app.log.DebugLog
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -146,6 +147,7 @@ class ConversionService : Service() {
 
     @Volatile
     private var taskIndex = 0
+    private var taskStartedAtMs: Long = 0L
     private var currentTaskSaving = false
     private var notificationState = NotificationState.Idle
     private var notificationTitle: LocalizedText = localizedText(R.string.message_preparing)
@@ -309,6 +311,16 @@ class ConversionService : Service() {
                 }"
         )
 
+        DebugLog.info(
+            "conversion", "task started",
+            "index" to taskIndex.toString(),
+            "category" to input.category.name,
+            "target" to input.targetFormat,
+            "mime" to (input.mimeType ?: "unknown"),
+            "extension" to (input.extension ?: "unknown"),
+            "sizeBytes" to (input.inputInfo?.sizeBytes?.toString() ?: "unknown")
+        )
+        taskStartedAtMs = System.currentTimeMillis()
         val tempFile = createTempFileFor(input, outputProfile.extension)
         activeTempFile = tempFile
         currentTaskSaving = false
@@ -1491,6 +1503,7 @@ class ConversionService : Service() {
                     updateImageProgress(0.95f)
                     return
                 }
+                DebugLog.warn("anydoc", "blood-anydoc failed; falling back to Office-to-PDF", "format" to format)
                 Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
             }
         }
@@ -1790,6 +1803,7 @@ class ConversionService : Service() {
                     updateImageProgress(0.95f)
                     return
                 }
+                DebugLog.warn("anydoc", "blood-anydoc failed; falling back to PDF text layer", "format" to "pdf")
                 Log.w(TAG, "blood-anydoc failed for pdf; falling back to PDF text layer path")
             }
         }
@@ -2455,6 +2469,12 @@ class ConversionService : Service() {
         // The universal APK ships ONNX Runtime for every ABI; if the engine still cannot start on
         // this device (missing native library, unsupported CPU, broken model), fail gracefully.
         val ocrModel = OcrModel.fromKey(AppPreferences.ocrModelKey(this))
+        DebugLog.info(
+            "ocr", "ocr started",
+            "model" to ocrModel.key,
+            "format" to format.name,
+            "category" to input.category.name
+        )
         val engine = try {
             BinaOcr.open(this, ocrModel)
         } catch (error: OutOfMemoryError) {
@@ -2496,6 +2516,12 @@ class ConversionService : Service() {
             }
         }
         throwIfConversionCancelled()
+        DebugLog.info(
+            "ocr", "ocr finished",
+            "model" to ocrModel.key,
+            "pages" to results.size.toString(),
+            "lines" to results.sumOf { it.page.lines.size }.toString()
+        )
         when (format) {
             OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results, rtl = ocrModel.rtl), Charsets.UTF_8)
             OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName, ocrModel.displayName), Charsets.UTF_8)
@@ -7668,6 +7694,13 @@ class ConversionService : Service() {
 
     private fun failCurrentTask(message: LocalizedText, diagnostic: String? = null) {
         val input = ConversionTaskStore.inputAt(taskIndex)
+        DebugLog.error(
+            "conversion", "task failed",
+            "index" to taskIndex.toString(),
+            "category" to (input?.category?.name ?: "unknown"),
+            "target" to (input?.targetFormat ?: "unknown"),
+            "durationMs" to (System.currentTimeMillis() - taskStartedAtMs).toString()
+        )
         Log.e(
             TAG,
             "Task failed index=$taskIndex message=$message " +
@@ -7691,6 +7724,11 @@ class ConversionService : Service() {
     }
 
     private fun finishRun() {
+        DebugLog.info(
+            "conversion", "run finished",
+            "tasks" to ConversionTaskStore.taskCount().toString(),
+            "failed" to ConversionTaskStore.tasks.count { it.status == ConversionTaskStatus.Failed }.toString()
+        )
         handler.removeCallbacksAndMessages(null)
         activeFfmpegSession = null
         activeTempFile = null

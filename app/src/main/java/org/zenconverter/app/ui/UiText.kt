@@ -1122,6 +1122,10 @@ internal class UiText(private val context: Context) {
     val settingsCheckUpdates: String get() = text(R.string.ui_settings_check_updates)
     val settingsQuickPrivacyCapsule: String get() = text(R.string.ui_settings_quick_privacy_capsule)
     val settingsBack: String get() = text(R.string.ui_settings_back)
+    val settingsDebugLog: String get() = text(R.string.ui_settings_debug_log)
+    val settingsDebugLogDesc: String get() = text(R.string.ui_settings_debug_log_desc)
+    val settingsDebugLogShare: String get() = text(R.string.ui_settings_debug_log_share)
+    val settingsDebugLogFailed: String get() = text(R.string.ui_settings_debug_log_failed)
 
     fun languageLabel(option: LanguageOption): String =
         if (option.tag.isEmpty()) text(R.string.language_follow_system) else option.nativeName

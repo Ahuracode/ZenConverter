@@ -6,4 +6,7 @@
     <files-path
         name="internal_update_apks"
         path="updates/" />
+    <files-path
+        name="debug_logs"
+        path="logs/" />
 </paths>

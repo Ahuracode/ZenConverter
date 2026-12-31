@@ -16,4 +16,8 @@
     <string name="ocr_model_label">مدل OCR</string>
     <string name="message_ocr_out_of_memory">حافظه برای نویسه‌خوانی این صفحه کافی نیست</string>
     <string name="message_ocr_engine_unavailable">موتور نویسه‌خوانی فارسی روی این دستگاه اجرا نشد</string>
+    <string name="ui_settings_debug_log">لاگ دیباگ</string>
+    <string name="ui_settings_debug_log_desc">خروجی لاگ این نشست به‌صورت فایل Markdown ‏(.md)</string>
+    <string name="ui_settings_debug_log_share">اشتراک‌گذاری لاگ دیباگ</string>
+    <string name="ui_settings_debug_log_failed">خروجی لاگ دیباگ ممکن نشد</string>
 </resources>

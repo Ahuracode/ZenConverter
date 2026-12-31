@@ -154,3 +154,6 @@ jobs:
 
       - name: Run OCR/document unit tests
         run: scripts/run-ocr-document-tests.sh
+
+      - name: Run app-log unit tests
+        run: scripts/run-app-log-tests.sh
