@@ -250,6 +250,7 @@ import org.zenconverter.app.model.RifeModelSpec
 import org.zenconverter.app.model.RifeModelUiState
 import org.zenconverter.app.office.OfficeFontSpec
 import org.zenconverter.app.office.OfficeFontUiState
+import org.zenconverter.app.ocr.OcrModel
 import org.zenconverter.app.settings.AppPreferences
 import org.zenconverter.app.updates.InstalledAppVersion
 import org.zenconverter.app.R
@@ -8853,12 +8854,48 @@ private data class TargetSubcategory(
 /** Hint and model attribution shown for the on-device Persian OCR targets. */
 @Composable
 private fun OcrTargetInfo(texts: UiText) {
+    val context = LocalContext.current
+    var model by remember {
+        mutableStateOf(OcrModel.fromKey(AppPreferences.ocrModelKey(context)))
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = texts.ocrTargetSummary,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text(
+            text = texts.ocrModelLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val labels = listOf(
+                OcrModel.PersianBina to texts.ocrModelPersian,
+                OcrModel.EnglishPpOcrV4 to texts.ocrModelEnglish,
+                OcrModel.LatinPpOcrV5 to texts.ocrModelLatin
+            )
+            for ((option, label) in labels) {
+                val selected = model == option
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .background(
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        )
+                        .clickable {
+                            model = option
+                            AppPreferences.setOcrModelKey(context, option.key)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
         Text(
             text = texts.ocrModelAttribution,
             style = MaterialTheme.typography.labelSmall,

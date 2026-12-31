@@ -111,6 +111,7 @@ import org.zenconverter.app.conversion.VideoFrameInterpolationMode
 import org.zenconverter.app.markdown.MarkdownAstParser
 import org.zenconverter.app.markdown.MarkdownPdfRenderer
 import org.zenconverter.app.ocr.BinaOcr
+import org.zenconverter.app.ocr.OcrModel
 import org.zenconverter.app.ocr.OcrOutputFormat
 import org.zenconverter.app.ocr.core.BinaOutputs
 import org.zenconverter.app.ocr.core.OcrPageResult
@@ -1469,13 +1470,42 @@ class ConversionService : Service() {
         return output.toByteArray()
     }
 
+
+    /** Strip the Markdown blood-anydoc emits down to plain text for TXT output. */
+    private fun markdownToPlainText(markdown: String): String = markdown.lineSequence()
+        .map { line ->
+            line.replace(Regex("^#{1,6}\\s+"), "")
+                .replace(Regex("^>\\s?"), "")
+                .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+                .replace(Regex("\\[([^]]+)]\\([^)]*\\)"), "$1")
+        }
+        .joinToString("\n")
+
     private fun writeOfficeDocumentExport(
         input: ConversionTaskInput,
         outputFile: File,
         outputProfile: OutputProfile
     ) {
+        val ext = outputProfile.extension.lowercase(Locale.US)
+        if (ext == "txt" || ext == "md") {
+            val format = officeInputExtensionFor(input)
+            if (format != null && BloodAnyDoc.supports(format)) {
+                throwIfConversionCancelled()
+                val markdown = BloodAnyDoc.toMarkdown(this, readOfficeInputBytes(input), format)
+                if (markdown != null) {
+                    outputFile.writeText(
+                        if (ext == "md") markdown else markdownToPlainText(markdown),
+                        Charsets.UTF_8
+                    )
+                    throwIfConversionCancelled()
+                    updateImageProgress(0.95f)
+                    return
+                }
+                Log.w(TAG, "blood-anydoc failed for $format; falling back to Office-to-PDF path")
+            }
+        }
         val pdfBytes = convertOfficeInputToPdfBytes(input)
-        when (outputProfile.extension.lowercase(Locale.US)) {
+        when (ext) {
             "pdf" -> {
                 outputFile.outputStream().use { output ->
                     output.write(pdfBytes)
@@ -1752,7 +1782,28 @@ class ConversionService : Service() {
             PdfSecurityMode.None -> Unit
         }
 
-        when (outputProfile.extension.lowercase(Locale.US)) {
+        val ext = outputProfile.extension.lowercase(Locale.US)
+        if ((ext == "txt" || ext == "md") && input.pdfPasswordAt(0).isNullOrEmpty()) {
+            val uris = input.inputUris.ifEmpty { listOf(input.inputUri) }
+            if (uris.size == 1) {
+                throwIfConversionCancelled()
+                val bytes = runCatching {
+                    contentResolver.openInputStream(uris.first())?.use { it.readBytes() }
+                }.getOrNull()
+                val markdown = bytes?.let { BloodAnyDoc.toMarkdown(this, it, "pdf") }
+                if (markdown != null) {
+                    outputFile.writeText(
+                        if (ext == "md") markdown else markdownToPlainText(markdown),
+                        Charsets.UTF_8
+                    )
+                    throwIfConversionCancelled()
+                    updateImageProgress(0.95f)
+                    return
+                }
+                Log.w(TAG, "blood-anydoc failed for pdf; falling back to PDF text layer path")
+            }
+        }
+        when (ext) {
             "pdf" -> writeMergedPdf(input, outputFile)
             "txt" -> writePdfTextFile(input, outputFile, TextDocumentFormat.PlainText)
             "md" -> writePdfTextFile(input, outputFile, TextDocumentFormat.Markdown)
@@ -2403,7 +2454,7 @@ class ConversionService : Service() {
         }
     }
 
-    /** Persian OCR (Bina 0.4 Microscopy): image -> one page; PDF -> each rendered page. */
+    /** On-device OCR (selected model): image -> one page; PDF -> each rendered page. */
     private fun writeOcrExport(input: ConversionTaskInput, outputFile: File) {
         val format = OcrOutputFormat.forTarget(TargetId.fromKey(input.targetFormat))
             ?: throw LocalizedFailure(localizedText(R.string.message_unsupported_output_format))
@@ -2413,8 +2464,9 @@ class ConversionService : Service() {
         val cancelled = { ConversionTaskStore.isCancelled() || Thread.currentThread().isInterrupted }
         // The universal APK ships ONNX Runtime for every ABI; if the engine still cannot start on
         // this device (missing native library, unsupported CPU, broken model), fail gracefully.
+        val ocrModel = OcrModel.fromKey(AppPreferences.ocrModelKey(this))
         val engine = try {
-            BinaOcr.open(this)
+            BinaOcr.open(this, ocrModel)
         } catch (error: OutOfMemoryError) {
             throw error
         } catch (error: Throwable) {
@@ -2458,7 +2510,7 @@ class ConversionService : Service() {
             OcrOutputFormat.Txt -> outputFile.writeText(BinaOutputs.txt(results), Charsets.UTF_8)
             OcrOutputFormat.Json -> outputFile.writeText(BinaOutputs.json(results, input.displayName), Charsets.UTF_8)
             OcrOutputFormat.Docx -> outputFile.outputStream().use { BinaOutputs.docx(results, it) }
-            OcrOutputFormat.Pdf -> BinaOcr.writePdf(this, results, outputFile)
+            OcrOutputFormat.Pdf -> BinaOcr.writePdf(this, results, outputFile, rtl = ocrModel.rtl)
         }
         updateImageProgress(0.96f)
     }

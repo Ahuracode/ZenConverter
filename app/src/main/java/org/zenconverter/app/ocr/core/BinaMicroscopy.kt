@@ -17,12 +17,24 @@ data class OcrLine(val box: DoubleArray, val text: String, val confidence: Doubl
 
 data class OcrPage(val text: String, val lines: List<OcrLine>, val detector: String)
 
-/** Model files of Bina 0.4 Microscopy, as bytes (Android assets) or read from disk. */
+/** Recognition head plugged into the shared DB line detectors. */
+enum class ReaderKind {
+    /** Bina 0.4 Persian reader: 64-px gray crops, log-probs, RTL flip. */
+    BinaPersian,
+
+    /** PP-OCR CTC reader (Apache-2.0): 48-px BGR crops, probabilities, LTR. */
+    PpOcr
+}
+
+/** Model files as bytes (Android assets) or read from disk. */
 class BinaModels(
     val detMain: ByteArray,
     val detPrint: ByteArray,
     val reader: ByteArray,
-    val vocabJson: String
+    val vocabJson: String,
+    val readerKind: ReaderKind = ReaderKind.BinaPersian,
+    /** PP-OCR charset, one entry per class after the CTC blank; unused for Bina. */
+    val charset: List<String> = emptyList()
 )
 
 /**
@@ -41,7 +53,9 @@ class BinaMicroscopy(
     private class Det(val name: String, val thr: Float, val hf: Double, val session: OrtSession)
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
-    private val alpha: List<String> = parseVocab(models.vocabJson)
+    private val readerKind = models.readerKind
+    private val alpha: List<String> =
+        if (readerKind == ReaderKind.PpOcr) models.charset else parseVocab(models.vocabJson)
     private val readerSession: OrtSession
     private val dets: List<Det>
 
@@ -98,10 +112,12 @@ class BinaMicroscopy(
     }
 
     private fun run(rgb: U8Image, gray: U8Image, det: Det, cancelled: () -> Boolean, onProgress: (Float) -> Unit): OcrPage {
-        val boxes = order(lines(rgb, det))
+        val boxes = order(lines(rgb, det), rtl = readerKind == ReaderKind.BinaPersian)
         checkCancel(cancelled)
         onProgress(0.3f)
-        val reads = if (boxes.isNotEmpty()) read(gray, boxes, cancelled, onProgress = { f: Float -> onProgress(0.3f + 0.7f * f) }) else emptyList()
+        val reads = if (boxes.isEmpty()) emptyList()
+            else if (readerKind == ReaderKind.PpOcr) readPpOcr(rgb, boxes, cancelled, onProgress = { f -> onProgress(0.3f + 0.7f * f) })
+            else read(gray, boxes, cancelled, onProgress = { f: Float -> onProgress(0.3f + 0.7f * f) })
         onProgress(1f)
         var lines = ArrayList<OcrLine>()
         for (i in boxes.indices) {
@@ -237,6 +253,99 @@ class BinaMicroscopy(
         return res.map { it!! }
     }
 
+
+    // -- PP-OCR reading: 48-px BGR line crops, CTC greedy decode over probabilities
+    private fun readPpOcr(
+        rgb: U8Image,
+        boxes: List<DoubleArray>,
+        cancelled: () -> Boolean,
+        onProgress: (Float) -> Unit,
+        batch: Int = 16
+    ): List<Pair<String, Double>> {
+        val crops = boxes.map { cropLine48(rgb, it) }
+        val res = arrayOfNulls<Pair<String, Double>>(crops.size)
+        val idx = crops.indices.sortedBy { crops[it].width }
+        var k = 0
+        while (k < idx.size) {
+            checkCancel(cancelled)
+            val ids = idx.subList(k, min(k + batch, idx.size))
+            val p = ids.maxOf { crops[it].width }
+            val n = ids.size
+            val x = FloatBuffer.allocate(n * 3 * 48 * p)
+            val xa = x.array()
+            for (j in 0 until n) {
+                val c = crops[ids[j]]
+                for (ch in 0 until 3) {
+                    // Model was trained on BGR (PaddleOCR DecodeImage img_mode=BGR).
+                    val src = 2 - ch
+                    for (yy in 0 until 48) {
+                        val dst = ((j * 3 + ch) * 48 + yy) * p
+                        for (xx in 0 until c.width) {
+                            val v = c.data[(yy * c.width + xx) * 3 + src].toInt() and 0xFF
+                            xa[dst + xx] = (v / 255f - 0.5f) / 0.5f
+                        }
+                    }
+                }
+            }
+            OnnxTensor.createTensor(env, x, longArrayOf(n.toLong(), 3, 48, p.toLong())).use { xt ->
+                readerSession.run(mapOf("x" to xt)).use { out ->
+                    val t = out.get(0) as OnnxTensor
+                    val shape = t.info.shape
+                    val tLen = shape[1].toInt()
+                    val cls = shape[2].toInt()
+                    val buf = t.floatBuffer
+                    val probs = FloatArray(buf.remaining()).also { buf.get(it) }
+                    for (j in 0 until n) {
+                        val sb = StringBuilder()
+                        var confSum = 0.0
+                        var kept = 0
+                        var prev = -1
+                        for (tIdx in 0 until tLen) {
+                            val base = (j * tLen + tIdx) * cls
+                            var bi = 0
+                            var bv = probs[base]
+                            for (q in 1 until cls) { val v = probs[base + q]; if (v > bv) { bv = v; bi = q } }
+                            if (bi != 0 && bi != prev) {
+                                // Class past the charset is PaddleOCR's appended space.
+                                sb.append(if (bi - 1 < alpha.size) alpha[bi - 1] else " ")
+                                confSum += bv.toDouble()
+                                kept++
+                            }
+                            prev = bi
+                        }
+                        res[ids[j]] = sb.toString().trim() to (if (kept > 0) confSum / kept else 0.0)
+                    }
+                }
+            }
+            k += batch
+            onProgress(min(k, idx.size).toFloat() / idx.size)
+        }
+        return res.map { it!! }
+    }
+
+    private fun cropLine48(rgb: U8Image, box: DoubleArray, padY: Double = 0.15, padX: Double = 0.05): U8Image {
+        val height = box[3] - box[1]
+        val ix0 = floor(box[0] - padX * height).toInt(); val ix1 = ceil(box[2] + padX * height).toInt()
+        val iy0 = floor(box[1] - padY * height).toInt(); val iy1 = ceil(box[3] + padY * height).toInt()
+        val cw = max(1, ix1 - ix0); val ch = max(1, iy1 - iy0)
+        val sx0 = max(0, ix0); val sy0 = max(0, iy0)
+        val sx1 = min(rgb.width, ix1); val sy1 = min(rgb.height, iy1)
+        val canvas = ByteArray(cw * ch * 3) { 255.toByte() }
+        if (sx1 > sx0 && sy1 > sy0) {
+            for (y in sy0 until sy1) {
+                System.arraycopy(
+                    rgb.data, (y * rgb.width + sx0) * 3,
+                    canvas, ((y - iy0) * cw + (sx0 - ix0)) * 3, (sx1 - sx0) * 3
+                )
+            }
+        }
+        val width = max(8, Math.rint(cw * 48.0 / ch).toInt())
+        return BinaImageOps.resize(
+            U8Image(cw, ch, 3, canvas), width, 48,
+            if (ch > 48) BinaImageOps.Interp.AREA else BinaImageOps.Interp.LINEAR
+        )
+    }
+
     private class Crop(val width: Int, val data: FloatArray)
 
     private fun isDarkLine(gray: U8Image, box: DoubleArray): Boolean {
@@ -299,7 +408,7 @@ class BinaMicroscopy(
 
     companion object {
         /** Right-to-left reading order: columns at gaps > colg line heights, then rows. */
-        fun order(boxes: List<DoubleArray>, colg: Double = 0.4, rowt: Double = 0.55): List<DoubleArray> {
+        fun order(boxes: List<DoubleArray>, colg: Double = 0.4, rowt: Double = 0.55, rtl: Boolean = true): List<DoubleArray> {
             fun cut(bs: List<DoubleArray>): List<DoubleArray> {
                 if (bs.size <= 1) return bs
                 val hh = median(bs.map { it[3] - it[1] })
@@ -312,7 +421,7 @@ class BinaMicroscopy(
                 }
                 if (merged.size > 1) {
                     val out = ArrayList<DoubleArray>()
-                    for (m in merged.sortedBy { -it[0] }) {
+                    for (m in if (rtl) merged.sortedBy { -it[0] } else merged.sortedBy { it[0] }) {
                         out += cut(bs.filter { it[0] >= m[0] - 1 && it[2] <= m[1] + 1 })
                     }
                     return out
@@ -329,7 +438,7 @@ class BinaMicroscopy(
                         rows += Row(c, arrayListOf(b))
                     }
                 }
-                return rows.flatMap { r -> r.b.sortedBy { -it[2] } }
+                return rows.flatMap { r -> if (rtl) r.b.sortedBy { -it[2] } else r.b.sortedBy { it[0] } }
             }
             return if (boxes.isEmpty()) emptyList() else cut(boxes)
         }

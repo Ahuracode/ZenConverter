@@ -13,6 +13,7 @@ import org.zenconverter.app.conversion.TargetId
 import org.zenconverter.app.ocr.core.BinaMicroscopy
 import org.zenconverter.app.ocr.core.BinaModels
 import org.zenconverter.app.ocr.core.OcrPageResult
+import org.zenconverter.app.ocr.core.ReaderKind
 import org.zenconverter.app.ocr.core.U8Image
 import java.io.File
 import java.io.OutputStream
@@ -40,21 +41,56 @@ enum class OcrOutputFormat(val extension: String, val mimeType: String) {
  * CC BY-NC 4.0). The models ship in `assets/ocr/bina/`; inference runs on ONNX
  * Runtime's CPU provider through the pure-Kotlin port in `ocr.core`.
  */
+/** Selectable OCR recognition models; line detection is shared. */
+enum class OcrModel(val key: String, val rtl: Boolean) {
+    PersianBina("fa_bina", rtl = true),
+    EnglishPpOcrV4("en_ppocr_v4", rtl = false),
+    LatinPpOcrV5("latin_ppocr_v5", rtl = false);
+
+    companion object {
+        fun fromKey(key: String?): OcrModel = entries.firstOrNull { it.key == key } ?: PersianBina
+    }
+}
+
 object BinaOcr {
     private const val ASSET_DIR = "ocr/bina"
     private const val FONT_ASSET = "fonts/Vazirmatn-Regular.ttf"
 
-    fun open(context: Context, threads: Int = defaultThreads()): BinaMicroscopy {
+    fun open(
+        context: Context,
+        model: OcrModel = OcrModel.PersianBina,
+        threads: Int = defaultThreads()
+    ): BinaMicroscopy {
         val assets = context.assets
-        fun bytes(name: String) = assets.open("$ASSET_DIR/$name").use { it.readBytes() }
-        val models = BinaModels(
-            detMain = bytes("det_main.onnx"),
-            detPrint = bytes("det_print.onnx"),
-            reader = bytes("reader.int8.onnx"),
-            vocabJson = String(bytes("vocab.json"), Charsets.UTF_8)
-        )
+        fun bytes(path: String) = assets.open(path).use { it.readBytes() }
+        fun bina(name: String) = bytes("$ASSET_DIR/$name")
+        val models = when (model) {
+            OcrModel.PersianBina -> BinaModels(
+                detMain = bina("det_main.onnx"),
+                detPrint = bina("det_print.onnx"),
+                reader = bina("reader.int8.onnx"),
+                vocabJson = String(bina("vocab.json"), Charsets.UTF_8)
+            )
+            // PP-OCR recognition heads (PaddleOCR, Apache-2.0); see docs/license-and-attribution.md.
+            OcrModel.EnglishPpOcrV4 -> ppOcrModels(::bina, ::bytes, "ocr/en-v4")
+            OcrModel.LatinPpOcrV5 -> ppOcrModels(::bina, ::bytes, "ocr/latin-v5")
+        }
         return BinaMicroscopy(models, single = false, threads = threads)
     }
+
+    private fun ppOcrModels(
+        bina: (String) -> ByteArray,
+        bytes: (String) -> ByteArray,
+        dir: String
+    ): BinaModels = BinaModels(
+        detMain = bina("det_main.onnx"),
+        detPrint = bina("det_print.onnx"),
+        reader = bytes("$dir/rec.onnx"),
+        vocabJson = "",
+        readerKind = ReaderKind.PpOcr,
+        charset = String(bytes("$dir/dict.txt"), Charsets.UTF_8).lines()
+            .let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
+    )
 
     private fun defaultThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
 
@@ -88,7 +124,7 @@ object BinaOcr {
      * Text PDF: Vazirmatn, right-to-left paragraphs laid out by StaticLayout (which
      * shapes Arabic script), A4 pages; each source page starts a new PDF page.
      */
-    fun writePdf(context: Context, pages: List<OcrPageResult>, out: OutputStream) {
+    fun writePdf(context: Context, pages: List<OcrPageResult>, out: OutputStream, rtl: Boolean = true) {
         val typeface = runCatching { Typeface.createFromAsset(context.assets, FONT_ASSET) }.getOrDefault(Typeface.DEFAULT)
         val pageW = 595
         val pageH = 842
@@ -111,15 +147,15 @@ object BinaOcr {
                 val text = src.page.text
                 val layout = StaticLayout.Builder.obtain(text, 0, text.length, body, contentW)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setTextDirection(TextDirectionHeuristics.RTL)
+                    .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
                     .setLineSpacing(0f, 1.35f)
                     .setIncludePad(true)
                     .build()
                 val headerLayout = if (pages.size > 1) {
-                    val label = "صفحه ${src.pageNumber}"
+                    val label = if (rtl) "صفحه ${src.pageNumber}" else "Page ${src.pageNumber}"
                     StaticLayout.Builder.obtain(label, 0, label.length, header, contentW)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setTextDirection(TextDirectionHeuristics.RTL)
+                        .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
                         .build()
                 } else null
                 var line = 0

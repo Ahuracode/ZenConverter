@@ -36,6 +36,14 @@ object AppPreferences {
     private const val KEY_PRESERVE_METADATA = "preserve_metadata"
     private const val KEY_OUTPUT_DIRECTORY_URI = "output_directory_uri"
     private const val KEY_OUTPUT_DIRECTORY_LABEL = "output_directory_label"
+    private const val KEY_OCR_MODEL = "ocr_model"
+
+    fun ocrModelKey(context: Context): String? =
+        preferences(context).getString(KEY_OCR_MODEL, null)
+
+    fun setOcrModelKey(context: Context, key: String) {
+        preferences(context).edit().putString(KEY_OCR_MODEL, key).apply()
+    }
 
     fun accentColor(context: Context): String? =
         preferences(context).getString(KEY_ACCENT_COLOR, null)
